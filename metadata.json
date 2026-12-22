@@ -1,0 +1,8 @@
+{
+  "name": "Remix Victory Field 3D — Indianapolis",
+  "description": "An interactive 3D architectural model of Victory Field in Indianapolis featuring downtown skyline views, live baseball action, Rowdie the mascot, real-time lighting and weather, concessions ordering, and team store browsing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

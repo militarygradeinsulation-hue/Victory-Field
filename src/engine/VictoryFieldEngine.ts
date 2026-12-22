@@ -1,0 +1,3081 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { CAMERA_PRESETS } from '../data/parkData';
+import type {
+  AimZone,
+  CameraFollowStyle,
+  CameraPresetId,
+  DifficultyMode,
+  GameSnapshot,
+  InteractiveHitEvent,
+  KidGameState,
+  PlayableGameMode,
+  WeatherMode,
+} from '../types/stadium';
+import { BallparkAudio } from './audio';
+import { buildActors, type ActorsBuildResult } from './geometry/actors';
+import { buildField, type FieldBuildResult } from './geometry/field';
+import { buildIndianapolisSkyline, type SkylineBuildResult } from './geometry/skyline';
+import { buildStadiumBowl, type StadiumBuildResult } from './geometry/stadium';
+import { buildConcourseVenues, type VenueBuildResult } from './geometry/venues';
+import { BaseballPhysics } from './physics';
+import { RiggedPlayers } from './geometry/riggedPlayers';
+import { FanCrowd } from './geometry/crowdFans';
+import { PITCHES, gauss, inZone, type PitchType, type PitcherProfile, type ThrownPitch } from './batting/pitches';
+import { choosePitch, learn, newHitterBook, type HitterBook } from './batting/pitcherBrain';
+import { aiHitterSwing, callPlay, evaluateSwing, type AiHitter, type Contact, type PlayCall, type SwingInput } from './batting/contact';
+import { DUEL_ARSENAL, DUEL_LINEUP, QUICK_PITCHER, type CareerLevel } from '../data/careerData';
+
+export interface EngineCallbacks {
+  onGameUpdate: (state: GameSnapshot) => void;
+  onInteractiveHit: (hit: InteractiveHitEvent) => void;
+  onPresetChanged?: (id: CameraPresetId) => void;
+  onKidGameUpdate?: (state: KidGameState) => void;
+  onAutoRotateChanged?: (on: boolean) => void;
+  onBattingBoost?: (buzzDelta: number, cashBonus: number, reason: string) => void;
+  onCommentary?: (text: string, persona?: 'pbp' | 'analyst' | 'hint', priority?: boolean) => void;
+  onReplayChanged?: (active: boolean, label?: string) => void;
+  onRoundFinished?: (entry: {
+    mode: PlayableGameMode;
+    difficulty: DifficultyMode;
+    score: number;
+    homeRuns: number;
+    hits: number;
+  }) => void;
+  onHomeRunHit?: () => void;
+  onCareerFinished?: (result: { levelId: string; won: boolean; stars: number; objectives: { label: string; done: boolean }[] }) => void;
+  onContextLost?: () => void;
+  onContextRestored?: () => void;
+}
+
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+
+const _vec3 = new THREE.Vector3();
+const _vec3b = new THREE.Vector3();
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+const _zenithDay = new THREE.Color(0x2867a8);
+const _horizonDay = new THREE.Color(0xbad6eb);
+const _zenithSunset = new THREE.Color(0x1f2854);
+const _horizonSunset = new THREE.Color(0xe87b48);
+const _zenithNight = new THREE.Color(0x060b18);
+const _horizonNight = new THREE.Color(0x141f36);
+const _sunColorDay = new THREE.Color(0xfff4e0);
+const _sunColorSunset = new THREE.Color(0xff9b54);
+const _moonColor = new THREE.Color(0x8bb4e8);
+const _overcastColor = new THREE.Color(0x6e7b87);
+const _stormColor = new THREE.Color(0x262f3b);
+
+type PlayPhase = 'idle' | 'windup' | 'pitch' | 'batted' | 'return';
+
+interface ConfettiParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  life: number;
+}
+
+export class VictoryFieldEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+  private isSoftwareGl: boolean;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private audio = new BallparkAudio();
+  private physics!: BaseballPhysics;
+
+  private field!: FieldBuildResult;
+  private stadium!: StadiumBuildResult;
+  private venues!: VenueBuildResult;
+  private skyline!: SkylineBuildResult;
+  private actors!: ActorsBuildResult;
+
+  private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
+  private rimLight!: THREE.DirectionalLight;
+  private skyMat!: THREE.ShaderMaterial;
+  private starMat!: THREE.PointsMaterial;
+  private clouds: THREE.Group[] = [];
+  private rainLines!: THREE.LineSegments;
+  private snowPoints!: THREE.Points;
+
+  private frameId = 0;
+  private disposed = false;
+  private contextLost = false;
+  private clock = new THREE.Clock();
+  private elapsed = 0;
+
+  // Environment state — soft, eye-friendly afternoon start!
+  private hourOfDay = 15.25;
+  private weather: WeatherMode = 'clear';
+  private playSpeed = 1.0;
+  private lightningTimer = 6;
+  private lightningFlash = 0;
+
+  // Smooth camera transition state
+  private activePreset: CameraPresetId = 'aerial';
+  private camTransitioning = false;
+  private camGoalPos = new THREE.Vector3();
+  private camGoalTarget = new THREE.Vector3();
+  private camGoalFov = 48;
+  private keysPressed = new Set<string>();
+
+  // Raycasting
+  private raycaster = new THREE.Raycaster();
+  private pointer = new THREE.Vector2();
+  private clickables: { mesh: THREE.Object3D; type: InteractiveHitEvent['type']; name: string }[] = [];
+  private playerPickables: { mesh: THREE.Object3D; role: string; label: string }[] = [];
+  private pointerDownPos = { x: 0, y: 0 };
+
+  // Live baseball state
+  private gameState: GameSnapshot = {
+    inning: 6,
+    isTop: false,
+    homeScore: 4,
+    awayScore: 3,
+    balls: 1,
+    strikes: 2,
+    outs: 1,
+    bases: [true, false, false],
+    lastCall: 'Play Ball — Bottom of the 6th at Victory Field',
+    pitchCount: 74,
+    crowdMood: 'Energized',
+  };
+  private playPhase: PlayPhase = 'idle';
+  private phaseTime = 0;
+  private forceNextHit: 'single' | 'homerun' | null = null;
+  private ballStart = new THREE.Vector3(0, 5.4, -59);
+  private ballEnd = new THREE.Vector3(0, 2.8, 3);
+  private ballApex = 6.2;
+  private ballFlightDur = 0.55;
+  private currentOutcome: 'strike' | 'ball' | 'foul' | 'single' | 'double' | 'homerun' = 'single';
+  private trailHistory: THREE.Vector3[] = [];
+  private runnerT = 0;
+  private lastScoreboardPush = -10;
+
+  // Crowd & Rowdie animations
+  private waveProgress = -1; // -1 inactive, 0..1 active sweep
+  private cheerTimer = 0;
+  private rowdieCelebrateTimer = 0;
+  private confettiParticles: ConfettiParticle[] = [];
+  private confettiActive = false;
+  private rainPositions!: Float32Array;
+  private snowPositions!: Float32Array;
+
+  // Playable Game State (Home Run Derby & 3-Inning Play Ball Match!)
+  private kidGame: KidGameState = {
+    active: false,
+    mode: 'derby',
+    difficulty: 'easy',
+    aim: 'cf',
+    phase: 'ready',
+    score: 0,
+    bestScore: 0,
+    homeRuns: 0,
+    hits: 0,
+    streak: 0,
+    stars: 0,
+    pitchesLeft: 10,
+    totalPitches: 10,
+    inning: 1,
+    totalInnings: 3,
+    homeScore: 0,
+    awayScore: 0,
+    outs: 0,
+    strikes: 0,
+    balls: 0,
+    bases: [false, false, false],
+    pitchKind: 'Fastball',
+    timingProgress: 0,
+    sweetStart: 0.56,
+    sweetEnd: 0.96,
+    lastBanner: 'Tap PITCH or Space to step up to the plate!',
+    lastDistanceFt: 0,
+    lastExitVeloMph: 0,
+    lastPoints: 0,
+    hitTargetBonus: false,
+  };
+  private kidPitchElapsed = 0;
+  private kidPitchDuration = 1.85;
+  private kidResultTimer = 0;
+  private kidSwung = false;
+  private kidSwingTimer = 0;
+  private lastKidEmit = 0;
+  private followBallCamera = false;
+  private kidBonusAwarded = false;
+  private strikeZoneGuide!: THREE.LineLoop;
+  private targetAttendancePct = 0.29;
+  private crowdFillRank: number[] = [];
+  private followBallMode = true;
+  private followStyle: CameraFollowStyle = 'broadcast';
+  private specBallCamActive = false;
+  private opsHeatmapVisible = false;
+  private reducedMotion = false;
+  private kidPaused = false;
+  // At-bat engine: adaptive pitcher AI, location-based contact, Career and Pitcher's Duel
+  private atBatPitch: ThrownPitch | null = null;
+  private atBatPrev: ThrownPitch | undefined;
+  private hitterBook: HitterBook = newHitterBook();
+  private atBatPitcher: PitcherProfile = QUICK_PITCHER.easy;
+  private careerLevel: CareerLevel | null = null;
+  private perks = { contact: 0, power: 0, eye: 0, clutch: 0, command: 0 };
+  private duelLineup: AiHitter[] = [];
+  private duelIdx = 0;
+  private duelAiSwing: { swing: boolean; input?: SwingInput } | null = null;
+  private duelSwingDone = false;
+  private rigs: RiggedPlayers | null = null;
+  private fans!: FanCrowd;
+  private lastFanUpdate = 0;
+  private trafficLevel = 0.3;
+  private constructionActive = false;
+
+  // Instant Replay recording buffer (stores last batted ball flight path)
+  private activeRecord: THREE.Vector3[] = [];
+  private lastReplayPath: THREE.Vector3[] = [];
+  private lastReplayLabel = '';
+  private replayActive = false;
+  private replayElapsed = 0;
+  private replayDuration = 3.2;
+  private replaySavedPreset: CameraPresetId = 'aerial';
+
+  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    try {
+      const savedBest = localStorage.getItem('vf-kids-best-score');
+      if (savedBest) this.kidGame.bestScore = parseInt(savedBest, 10) || 0;
+    } catch {
+      // ignore
+    }
+
+    const w = Math.max(1, container.clientWidth);
+    const h = Math.max(1, container.clientHeight);
+
+    // Acquire a single WebGL context first so blocked/unavailable GPUs fail cleanly
+    // without creating disposable probe contexts or emitting Three.js error spam.
+    const canvas = document.createElement('canvas');
+    let creationBlockedReason = '';
+    const onCreationError = (e: Event) => {
+      creationBlockedReason = (e as WebGLContextEvent).statusMessage || 'WebGL context blocked';
+    };
+    canvas.addEventListener('webglcontextcreationerror', onCreationError, { once: true });
+    const glOpts: WebGLContextAttributes = {
+      alpha: false,
+      depth: true,
+      stencil: false,
+      antialias: true,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference: 'default',
+      failIfMajorPerformanceCaveat: false,
+    };
+    const initialGl = (canvas.getContext('webgl2', glOpts) ||
+      canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
+    canvas.removeEventListener('webglcontextcreationerror', onCreationError);
+    if (!initialGl) {
+      throw new Error(`WEBGL_UNAVAILABLE: ${creationBlockedReason || 'No WebGL context available'}`);
+    }
+
+    this.isSoftwareGl = (() => {
+      try {
+        const ext = initialGl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : initialGl.RENDERER;
+        const gpu = String(initialGl.getParameter(param) ?? '');
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      context: initialGl,
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'default',
+    });
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.94; // Balanced, soft, glare-free exposure
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(w, h);
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0xaecae0, 0.00024);
+
+    // Studio procedural environment map for realistic PBR reflections on glass & metal
+    this.rebuildEnvironmentMap();
+
+    const startPreset = CAMERA_PRESETS[0];
+    this.camGoalFov = this.getResponsiveFov(startPreset.fov, w / h);
+    this.camera = new THREE.PerspectiveCamera(this.camGoalFov, w / h, 0.8, 7000);
+    this.camera.position.set(...startPreset.position);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = !this.isSoftwareGl;
+    this.controls.dampingFactor = 0.06;
+    this.controls.minDistance = 4;
+    this.controls.maxDistance = 1400;
+    this.controls.maxPolarAngle = Math.PI * 0.492;
+    this.controls.target.set(...startPreset.target);
+    this.controls.update();
+    this.controls.addEventListener('start', () => {
+      this.camTransitioning = false;
+      if (this.controls.autoRotate) {
+        this.controls.autoRotate = false;
+        this.callbacks.onAutoRotateChanged?.(false);
+      }
+    });
+    this.controls.autoRotateSpeed = 0.7;
+
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+
+    this.buildSkyAndLights();
+    this.buildWeatherSystems();
+
+    this.field = buildField(maxAniso);
+    this.stadium = buildStadiumBowl(maxAniso);
+    this.venues = buildConcourseVenues(maxAniso);
+    this.skyline = buildIndianapolisSkyline(maxAniso);
+    this.actors = buildActors(this.stadium.seatSlots);
+    if (typeof window !== 'undefined' && /[?&]debug\b/.test(window.location.search)) (window as unknown as { __vf: unknown }).__vf = this;
+    this.fans = new FanCrowd(this.actors.crowd.slots);
+    this.actors.group.add(this.fans.group);
+    // the old block crowd stays only as an invisible click target
+    (this.actors.crowd.bodies.material as THREE.Material).visible = false;
+    (this.actors.crowd.heads.material as THREE.Material).visible = false;
+    this.rigs = new RiggedPlayers(this.actors.players, `${import.meta.env.BASE_URL}models/ballplayer.glb`);
+    this.physics = new BaseballPhysics(this.field.wallPoints);
+
+    this.scene.add(
+      this.skyline.group,
+      this.field.group,
+      this.stadium.group,
+      this.venues.group,
+      this.actors.group,
+    );
+
+    // Subtle crisp 3D strike-zone frame visible only in batting mode
+    const szPts = [
+      new THREE.Vector3(-1.35, 1.85, 0.25),
+      new THREE.Vector3(1.35, 1.85, 0.25),
+      new THREE.Vector3(1.35, 4.35, 0.25),
+      new THREE.Vector3(-1.35, 4.35, 0.25),
+    ];
+    this.strikeZoneGuide = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(szPts),
+      new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.52 }),
+    );
+    this.strikeZoneGuide.visible = false;
+    this.scene.add(this.strikeZoneGuide);
+
+    // Gather raycast interactive targets (priority: venues/dugouts/Rowdie -> players -> seats -> field)
+    this.venues.interactiveTargets.forEach((t) => this.clickables.push(t));
+    this.field.interactiveTargets.forEach((t) => {
+      if (t.type !== 'field') this.clickables.push(t);
+    });
+    this.clickables.push({
+      mesh: this.actors.rowdie.hitbox,
+      type: 'rowdie',
+      name: 'Rowdie the Mascot',
+    });
+
+    const roleLabels: Record<string, string> = {
+      pitcher: 'Indians Pitcher',
+      catcher: 'Indians Catcher',
+      firstBase: 'First Baseman',
+      secondBase: 'Second Baseman',
+      shortstop: 'Shortstop',
+      thirdBase: 'Third Baseman',
+      leftField: 'Left Fielder',
+      centerField: 'Center Fielder',
+      rightField: 'Right Fielder',
+      batter: 'Batter at the Plate',
+      runner1: 'Runner on First',
+      umpire: 'Home Plate Umpire',
+    };
+    const hitboxGeo = new THREE.CylinderGeometry(2.6, 2.6, 8.2, 8);
+    const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
+    Object.values(this.actors.players).forEach((p) => {
+      const hb = new THREE.Mesh(hitboxGeo, hitboxMat);
+      hb.position.set(0, 4.1, 0);
+      p.group.add(hb);
+      this.playerPickables.push({
+        mesh: hb,
+        role: p.role,
+        label: roleLabels[p.role] ?? p.role,
+      });
+    });
+
+    for (let i = 0; i < 14; i++) {
+      this.trailHistory.push(new THREE.Vector3(0, 5.2, -59));
+    }
+    for (let i = 0; i < 120; i++) {
+      this.confettiParticles.push({ x: 0, y: -100, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, life: 0 });
+    }
+
+    // Build deterministic organic seat-fill priority (lower bowl fills first, then upper deck & lawn!)
+    const nSlots = this.actors.crowd.slots.length;
+    const order = this.actors.crowd.slots.map((s, idx) => {
+      const distHome = Math.hypot(s.x, s.z);
+      const hash = ((Math.sin(idx * 12.9898 + 78.233) * 43758.5453) % 1 + 1) % 1;
+      return { idx, score: distHome * 0.52 + s.y * 2.2 + hash * 185 };
+    });
+    order.sort((a, b) => a.score - b.score);
+    this.crowdFillRank = new Array(nSlots);
+    order.forEach((item, rank) => {
+      this.crowdFillRank[item.idx] = rank / Math.max(1, nSlots);
+    });
+
+    this.applyEnvironmentState(true);
+    this.updateScoreboardTexture();
+    this.bindEvents();
+
+    const gl = this.renderer.getContext();
+    if (!this.isSoftwareGl && gl && !gl.isContextLost()) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Skip pre-compile if context is transiently unavailable
+      }
+    }
+
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.tick();
+  }
+
+  private rebuildEnvironmentMap() {
+    const gl = this.renderer.getContext();
+    if (!gl || gl.isContextLost()) return;
+    try {
+      const prevEnv = this.scene.environment;
+      const envScene = new RoomEnvironment();
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+      pmrem.dispose();
+      envScene.dispose();
+      prevEnv?.dispose();
+    } catch {
+      // Ignore if context is lost during env map bake
+    }
+  }
+
+  private buildSkyAndLights() {
+    // Procedural Rayleigh-style gradient sky dome
+    const skyGeo = new THREE.SphereGeometry(3800, 32, 20);
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: _zenithSunset.clone() },
+        horizonColor: { value: _horizonSunset.clone() },
+        sunDir: { value: new THREE.Vector3(-0.6, 0.2, -0.7).normalize() },
+        sunGlowColor: { value: new THREE.Color(0xffb46e) },
+        sunGlowStrength: { value: 0.8 },
+      },
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 horizonColor;
+        uniform vec3 sunDir;
+        uniform vec3 sunGlowColor;
+        uniform float sunGlowStrength;
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, 0.0, 1.0);
+          vec3 col = mix(horizonColor, topColor, pow(h, 0.58));
+          float sunDot = max(dot(normalize(vWorldDir), normalize(sunDir)), 0.0);
+          float halo = pow(sunDot, 16.0) * 0.22 * sunGlowStrength;
+          float disc = smoothstep(0.997, 0.9994, sunDot) * 0.55 * sunGlowStrength;
+          col += sunGlowColor * (halo + disc);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
+
+    // Starfield visible after sunset
+    const starCount = 650;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.random() * Math.PI * 0.45;
+      const r = 3400;
+      starPos[i * 3] = Math.sin(phi) * Math.cos(theta) * r;
+      starPos[i * 3 + 1] = Math.cos(phi) * r + 100;
+      starPos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * r;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 6, transparent: true, opacity: 0.0, depthWrite: false });
+    this.scene.add(new THREE.Points(starGeo, this.starMat));
+
+    // Drifting soft cloud clusters
+    const cloudMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.96, transparent: true, opacity: 0.85 });
+    for (let i = 0; i < 16; i++) {
+      const cg = new THREE.Group();
+      const puffs = 3 + (i % 3);
+      for (let p = 0; p < puffs; p++) {
+        const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(36 + (p % 2) * 18, 1), cloudMat);
+        puff.scale.set(1.5, 0.45, 1.1);
+        puff.position.set((p - puffs / 2) * 42, (p % 2) * 12, (p % 3 - 1) * 20);
+        cg.add(puff);
+      }
+      cg.position.set(-1400 + i * 195, 580 + (i % 4) * 65, -750 - (i % 5) * 260);
+      this.clouds.push(cg);
+      this.scene.add(cg);
+    }
+
+    // Balanced 3-point stadium lighting rig
+    this.hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b4d33, 0.72);
+    this.scene.add(this.hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
+    this.sunLight.position.set(-340, 260, 180);
+    this.sunLight.castShadow = !this.isSoftwareGl;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.near = 40;
+    this.sunLight.shadow.camera.far = 1400;
+    const d = 440;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.04;
+    this.scene.add(this.sunLight);
+
+    this.rimLight = new THREE.DirectionalLight(0x9ac6ff, 0.55);
+    this.rimLight.position.set(260, 180, -320);
+    this.scene.add(this.rimLight);
+  }
+
+  private buildWeatherSystems() {
+    // High-speed Rain Streaks
+    const rainCount = 1600;
+    this.rainPositions = new Float32Array(rainCount * 6);
+    for (let i = 0; i < rainCount; i++) {
+      const rx = (Math.random() - 0.5) * 900;
+      const ry = Math.random() * 280;
+      const rz = (Math.random() - 0.5) * 900 - 150;
+      const idx = i * 6;
+      this.rainPositions[idx] = rx;
+      this.rainPositions[idx + 1] = ry;
+      this.rainPositions[idx + 2] = rz;
+      this.rainPositions[idx + 3] = rx - 0.8;
+      this.rainPositions[idx + 4] = ry - 11;
+      this.rainPositions[idx + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    this.rainLines = new THREE.LineSegments(
+      rainGeo,
+      new THREE.LineBasicMaterial({ color: 0xc8e0ff, transparent: true, opacity: 0.42 }),
+    );
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // Gentle Snowflakes
+    const snowCount = 1100;
+    this.snowPositions = new Float32Array(snowCount * 3);
+    for (let i = 0; i < snowCount; i++) {
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 860;
+      this.snowPositions[i * 3 + 1] = Math.random() * 260;
+      this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 860 - 150;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    this.snowPoints = new THREE.Points(
+      snowGeo,
+      new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    this.snowPoints.visible = false;
+    this.scene.add(this.snowPoints);
+  }
+
+  private bindEvents() {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+  }
+
+  private getResponsiveFov(baseFov: number, aspect: number): number {
+    if (aspect >= 1) return baseFov;
+    return Math.min(72, baseFov + (1 - aspect) * 32);
+  }
+
+  private handleResize = () => {
+    if (this.disposed || this.contextLost) return;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    const preset = CAMERA_PRESETS.find((p) => p.id === this.activePreset);
+    const baseFov = this.kidGame.active ? 54 : (preset?.fov ?? 48);
+    this.camGoalFov = this.getResponsiveFov(baseFov, aspect);
+    if (!this.camTransitioning) {
+      this.camera.fov = this.camGoalFov;
+    }
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent) => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+    this.keysPressed.add(e.code);
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (this.kidGame.active) {
+        if (this.kidGame.phase === 'pitching') this.swingKidBat();
+        else if (this.kidGame.phase === 'ready') this.pitchNextKidBall();
+        else if (this.kidGame.phase === 'finished') this.startKidGame(this.kidGame.difficulty);
+      } else {
+        this.triggerAction('homerun');
+      }
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent) => {
+    this.keysPressed.delete(e.code);
+  };
+
+  private handlePointerDown = (e: PointerEvent) => {
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+  };
+
+  private handlePointerUp = (e: PointerEvent) => {
+    const dx = e.clientX - this.pointerDownPos.x;
+    const dy = e.clientY - this.pointerDownPos.y;
+    if (dx * dx + dy * dy > 36) return; // drag, not click
+
+    // In batting mode, tapping anywhere on the 3D field pitches or swings directly!
+    if (this.kidGame.active) {
+      if (this.kidGame.phase === 'pitching') this.swingKidBat();
+      else if (this.kidGame.phase === 'ready') this.pitchNextKidBall();
+      else if (this.kidGame.phase === 'finished') this.startKidGame(this.kidGame.difficulty, this.kidGame.mode);
+      return;
+    }
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    const meshes = this.clickables.map((c) => c.mesh);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    if (hits.length > 0) {
+      const hitObj = hits[0].object;
+      const entry = this.clickables.find((c) => c.mesh === hitObj);
+      if (entry) {
+        if (entry.type === 'rowdie') {
+          this.celebrateWithRowdie();
+        }
+        this.callbacks.onInteractiveHit({ type: entry.type, name: entry.name });
+        return;
+      }
+    }
+
+    // Check players -> close-up focus camera
+    const playerMeshes = this.playerPickables.map((p) => p.mesh);
+    const pHits = this.raycaster.intersectObjects(playerMeshes, false);
+    if (pHits.length > 0) {
+      const picked = this.playerPickables.find((p) => p.mesh === pHits[0].object);
+      if (picked) {
+        const pRig = this.actors.players[picked.role];
+        const pos = pRig.group.position;
+        const dirToHome = _vec3.set(-pos.x, 0, -pos.z);
+        if (dirToHome.lengthSq() < 1) dirToHome.set(0, 0, 1);
+        else dirToHome.normalize();
+        this.camGoalPos.set(pos.x + dirToHome.x * 16 + 6, 8.5, pos.z + dirToHome.z * 16 + 6);
+        this.camGoalTarget.set(pos.x, 4.2, pos.z);
+        this.camGoalFov = this.getResponsiveFov(46, this.camera.aspect);
+        this.camTransitioning = true;
+        this.controls.autoRotate = false;
+        this.callbacks.onInteractiveHit({ type: 'player', name: picked.label });
+        return;
+      }
+    }
+
+    // Check crowd seats -> sit right in that seat looking toward home plate!
+    const seatHits = this.raycaster.intersectObjects([this.actors.crowd.bodies, this.actors.crowd.heads], false);
+    if (seatHits.length > 0 && seatHits[0].instanceId !== undefined) {
+      const slot = this.actors.crowd.slots[seatHits[0].instanceId];
+      if (slot) {
+        this.camGoalPos.set(slot.x, slot.y + 4.4, slot.z);
+        this.camGoalTarget.set(0, 7.5, -55);
+        this.camGoalFov = this.getResponsiveFov(56, this.camera.aspect);
+        this.camTransitioning = true;
+        this.controls.autoRotate = false;
+        this.callbacks.onInteractiveHit({ type: 'seat', name: 'Ballpark Seat View' });
+        return;
+      }
+    }
+
+    // Check playing field -> stand on that exact spot!
+    const fieldEntry = this.field.interactiveTargets.find((t) => t.type === 'field');
+    if (fieldEntry) {
+      const fHits = this.raycaster.intersectObject(fieldEntry.mesh, false);
+      if (fHits.length > 0) {
+        const pt = fHits[0].point;
+        const lookZ = pt.z < -90 ? -10 : -140;
+        this.camGoalPos.set(pt.x, 6.2, pt.z);
+        this.camGoalTarget.set(0, 7.5, lookZ);
+        this.camGoalFov = this.getResponsiveFov(54, this.camera.aspect);
+        this.camTransitioning = true;
+        this.controls.autoRotate = false;
+        this.callbacks.onInteractiveHit({ type: 'field', name: 'Standing on the Field' });
+      }
+    }
+  };
+
+  private handleContextLost = (e: Event) => {
+    e.preventDefault();
+    if (this.contextLost) return;
+    this.contextLost = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    this.callbacks.onContextLost?.();
+  };
+
+  private handleContextRestored = () => {
+    if (this.disposed) return;
+    this.contextLost = false;
+    this.rebuildEnvironmentMap();
+    this.renderer.shadowMap.needsUpdate = true;
+    this.clock.getDelta();
+    this.callbacks.onContextRestored?.();
+    this.tick();
+  };
+
+  // --- PUBLIC API ---
+
+  public setCameraPreset(id: CameraPresetId) {
+    if (id === 'construction') {
+      this.focusOnBottleneckTarget('construction');
+      return;
+    }
+    const preset = CAMERA_PRESETS.find((p) => p.id === id);
+    if (!preset) return;
+    this.activePreset = id;
+    this.camGoalPos.set(...preset.position);
+    this.camGoalTarget.set(...preset.target);
+    this.camGoalFov = this.getResponsiveFov(preset.fov, this.camera.aspect);
+    this.camTransitioning = true;
+    this.callbacks.onPresetChanged?.(id);
+  }
+
+  public focusOnBottleneckTarget(
+    kind: 'traffic' | 'parking' | 'construction' | 'concessions' | 'merch' | 'entertainment' | 'weather',
+    standName?: string,
+  ) {
+    const aspect = Math.max(0.35, this.container.clientWidth / Math.max(1, this.container.clientHeight));
+    this.controls.autoRotate = false;
+    this.callbacks.onAutoRotateChanged?.(false);
+
+    if (kind === 'construction') {
+      this.skyline.constructionZone.updateWorldMatrix(true, false);
+      this.skyline.constructionZone.getWorldPosition(_vec3);
+      this.camGoalTarget.set(_vec3.x, 4, _vec3.z);
+      this.camGoalPos.set(_vec3.x + 88, 62, _vec3.z + 112);
+      this.camGoalFov = this.getResponsiveFov(48, aspect);
+      this.activePreset = 'construction';
+      this.camTransitioning = true;
+      this.callbacks.onPresetChanged?.('construction');
+      return;
+    }
+
+    if (kind === 'parking') {
+      this.camGoalTarget.set(-228, 3, 178);
+      this.camGoalPos.set(-340, 88, 305);
+      this.camGoalFov = this.getResponsiveFov(50, aspect);
+      this.activePreset = 'parking';
+      this.camTransitioning = true;
+      this.callbacks.onPresetChanged?.('parking');
+      return;
+    }
+
+    if (kind === 'traffic') {
+      this.camGoalTarget.set(55, 6, 200);
+      this.camGoalPos.set(255, 92, 360);
+      this.camGoalFov = this.getResponsiveFov(52, aspect);
+      this.activePreset = 'traffic';
+      this.camTransitioning = true;
+      this.callbacks.onPresetChanged?.('traffic');
+      return;
+    }
+
+    if (kind === 'entertainment') {
+      this.setCameraPreset('rowdie');
+      return;
+    }
+
+    if (kind === 'weather') {
+      this.setCameraPreset('aerial');
+      return;
+    }
+
+    // Frame the exact stand's front counter & standing crowd queue
+    const ind = standName
+      ? this.venues.standIndicators.find((s) => s.name === standName)
+      : this.venues.standIndicators[0];
+    if (ind?.group.parent) {
+      ind.group.parent.updateWorldMatrix(true, false);
+      ind.group.parent.getWorldPosition(_vec3);
+      const outDir = _vec3.clone().setY(0).normalize();
+      if (outDir.lengthSq() < 0.01) outDir.set(0, 0, 1);
+      this.camGoalTarget.set(_vec3.x, 14, _vec3.z);
+      this.camGoalPos.set(
+        _vec3.x - outDir.x * 38 + outDir.z * 26,
+        40,
+        _vec3.z - outDir.z * 38 - outDir.x * 26,
+      );
+      this.camGoalFov = this.getResponsiveFov(52, aspect);
+      this.activePreset = kind === 'merch' ? 'teamstore' : 'concessions';
+      this.camTransitioning = true;
+      this.callbacks.onPresetChanged?.(this.activePreset);
+      return;
+    }
+
+    this.setCameraPreset(kind === 'merch' ? 'teamstore' : 'concessions');
+  }
+
+  /** Career levels pin the time and weather so the story scene holds while you play. */
+  private envLock: { hour: number; weather: WeatherMode } | null = null;
+
+  public setHourOfDay(hour: number) {
+    if (this.envLock) return;
+    this.hourOfDay = ((hour % 24) + 24) % 24;
+    this.applyEnvironmentState();
+  }
+
+  public setWeather(mode: WeatherMode) {
+    if (this.envLock) return;
+    this.weather = mode;
+    this.applyEnvironmentState();
+    this.audio.setRainLevel(mode === 'rain' ? 0.55 : mode === 'storm' ? 1.0 : 0);
+  }
+
+  public setPlaySpeed(speed: number) {
+    this.playSpeed = speed;
+  }
+
+  public setShowDimensions(show: boolean) {
+    this.field.dimensionsGroup.visible = show;
+  }
+
+  public setAutoRotate(on: boolean) {
+    this.controls.autoRotate = on && !this.isSoftwareGl;
+    if (on) {
+      this.camTransitioning = false;
+    }
+    this.callbacks.onAutoRotateChanged?.(on);
+  }
+
+  public setQuality(mode: 'sharp' | 'fast') {
+    if (this.isSoftwareGl) return;
+    const isSharp = mode === 'sharp';
+    this.renderer.setPixelRatio(isSharp ? Math.min(window.devicePixelRatio, 2) : 1);
+    this.renderer.shadowMap.enabled = isSharp;
+    this.sunLight.castShadow = isSharp;
+    this.renderer.shadowMap.needsUpdate = true;
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(w, h);
+  }
+
+  public async setAudioEnabled(on: boolean) {
+    await this.audio.setEnabled(on);
+    if (on) {
+      this.audio.setRainLevel(this.weather === 'rain' ? 0.55 : this.weather === 'storm' ? 1.0 : 0);
+    }
+  }
+
+  public playOrganCharge() {
+    this.audio.playOrganCharge();
+    this.cheerTimer = Math.max(this.cheerTimer, 3.2);
+  }
+
+  public playPurchaseChime() {
+    this.audio.playChime();
+  }
+
+  public setMusicEnabled(on: boolean) {
+    this.audio.setMusicEnabled(on);
+  }
+
+  public setTrafficLevel(level: number) {
+    this.trafficLevel = THREE.MathUtils.clamp(level, 0.2, 1.0);
+  }
+
+  public playTrafficHorn() {
+    this.audio.playTrafficHorn();
+  }
+
+  public playBoo() {
+    this.audio.playBoo();
+  }
+
+  public setReducedMotion(on: boolean) {
+    this.reducedMotion = on;
+    if (on && this.controls.autoRotate) {
+      this.setAutoRotate(false);
+    }
+  }
+
+  public setKidPaused(paused: boolean) {
+    this.kidPaused = paused;
+    if (this.kidGame.active) {
+      this.kidGame.paused = paused;
+      this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+    }
+  }
+
+  public playWalkieAlert() {
+    this.audio.playWalkieAlert();
+  }
+
+  public setSuiteAmbience(inSuite: boolean) {
+    this.audio.setSuiteAmbience(inSuite);
+  }
+
+  public setFollowBallMode(on: boolean) {
+    this.followBallMode = on;
+    if (!on && this.specBallCamActive) {
+      this.specBallCamActive = false;
+      this.setCameraPreset(this.activePreset);
+    }
+  }
+
+  public setFollowStyle(style: CameraFollowStyle) {
+    this.followStyle = style;
+    this.followBallMode = style !== 'off';
+    if (style === 'off' && this.specBallCamActive) {
+      this.specBallCamActive = false;
+      this.setCameraPreset(this.activePreset);
+    }
+  }
+
+  public canReplay(): boolean {
+    return this.lastReplayPath.length >= 10;
+  }
+
+  public triggerInstantReplay(): boolean {
+    if (this.lastReplayPath.length < 10) {
+      // Seed a quick demo HR swing so the user can always experience replay on demand
+      this.triggerAction('homerun');
+      this.callbacks.onCommentary?.(
+        'No swing logged yet — teeing up a live home run right now!',
+        'pbp',
+        true,
+      );
+      return false;
+    }
+    this.replayActive = true;
+    this.replayElapsed = 0;
+    this.replayDuration = Math.max(2.6, this.lastReplayPath.length * 0.045);
+    this.replaySavedPreset = this.activePreset;
+    this.camTransitioning = false;
+    this.audio.playReplayStinger();
+    this.callbacks.onReplayChanged?.(true, this.lastReplayLabel);
+    this.callbacks.onCommentary?.(
+      `Instant replay: ${this.lastReplayLabel || 'last big swing'} in slow motion.`,
+      'pbp',
+      true,
+    );
+    return true;
+  }
+
+  public stopInstantReplay() {
+    if (!this.replayActive) return;
+    this.replayActive = false;
+    this.callbacks.onReplayChanged?.(false);
+    this.setCameraPreset(this.kidGame.active ? 'homeplate' : this.replaySavedPreset);
+  }
+
+  private applySmoothFollowCamera(bp: THREE.Vector3, dt: number) {
+    if (this.followStyle === 'off' || this.followStyle === 'bottlenecks') return;
+    const dampCam = this.reducedMotion ? 8.0 : 2.6;
+    const dampTgt = this.reducedMotion ? 9.0 : 4.6;
+    if (this.followStyle === 'broadcast' || this.followStyle === 'tour') {
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x * 0.88, dampTgt, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(5, bp.y * 0.7), dampTgt, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z * 0.9, dampTgt, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, bp.x * 0.35 + 16, dampCam, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(26, bp.y * 0.65 + 18), dampCam, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, Math.min(96, bp.z + 92), dampCam, dt);
+    } else if (this.followStyle === 'chase') {
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x, dampTgt * 1.2, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(3, bp.y * 0.85), dampTgt * 1.2, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z, dampTgt * 1.2, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, bp.x * 0.82, dampCam * 1.35, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(11, bp.y + 8), dampCam * 1.35, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, bp.z + 44, dampCam * 1.35, dt);
+    } else {
+      // skyline wide dramatic track
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x * 0.6, dampTgt * 0.75, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(12, bp.y * 0.45), dampTgt * 0.75, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z * 0.65, dampTgt * 0.75, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, -110 + bp.x * 0.2, dampCam * 0.6, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, 118, dampCam * 0.6, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, 175, dampCam * 0.6, dt);
+    }
+  }
+
+  public setConcourseHealth(
+    stands: { name: string; inventoryPct: number; queueMin: number }[],
+    showAll: boolean,
+  ) {
+    this.opsHeatmapVisible = showAll;
+    this.venues.standIndicators.forEach((ind) => {
+      const st = stands.find((s) => s.name === ind.name);
+      if (!st) {
+        ind.group.visible = false;
+        return;
+      }
+      const isCrit = st.inventoryPct <= 26 || st.queueMin >= 8.2;
+      const isWarn = st.inventoryPct <= 48 || st.queueMin >= 6.0;
+      ind.group.visible = showAll || isCrit;
+      ind.beaconMat.color.setHex(isCrit ? 0xef4444 : isWarn ? 0xf59e0b : 0x22c55e);
+      ind.fillBar.scale.x = Math.max(0.08, st.inventoryPct / 100);
+      // Show live standing crowd queue directly proportional to wait time
+      const visibleCount = Math.max(2, Math.min(ind.queueFans.length, Math.round(st.queueMin * 1.45)));
+      ind.queueFans.forEach((fg, idx) => {
+        fg.visible = idx < visibleCount;
+      });
+    });
+  }
+
+  public setConstructionActive(on: boolean) {
+    this.constructionActive = on;
+    this.skyline.constructionZone.visible = on;
+  }
+
+  public triggerWave() {
+    this.waveProgress = 0;
+    this.audio.playCheer(0.8);
+    this.gameState.crowdMood = 'Doing The Wave!';
+    this.callbacks.onGameUpdate({ ...this.gameState });
+  }
+
+  public celebrateWithRowdie() {
+    this.rowdieCelebrateTimer = 4.6;
+    this.cheerTimer = Math.max(this.cheerTimer, 4.5);
+    this.audio.playOrganCharge();
+    this.spawnConfetti(this.actors.rowdie.group.position);
+    this.gameState.lastCall = 'Rowdie fires the T-Shirt Cannon to the Crowd!';
+    this.gameState.crowdMood = 'Wild for Rowdie';
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+  }
+
+  public triggerAction(kind: 'single' | 'homerun') {
+    this.forceNextHit = kind;
+    if (this.playPhase === 'idle' || this.playPhase === 'return') {
+      this.playPhase = 'windup';
+      this.phaseTime = 0;
+    }
+  }
+
+  // --- PLAYABLE GAME MODE: HOME RUN DERBY & 3-INNING PLAY BALL ---
+
+  private getDifficultyConfig(diff: DifficultyMode) {
+    if (diff === 'easy') return { pitchDur: 1.85, sweetStart: 0.56, sweetEnd: 0.96 };
+    if (diff === 'allstar') return { pitchDur: 1.38, sweetStart: 0.68, sweetEnd: 0.95 };
+    return { pitchDur: 1.02, sweetStart: 0.76, sweetEnd: 0.94 };
+  }
+
+  private getAimSprayDeg(aim: AimZone): number {
+    return aim === 'lf' ? -27 : aim === 'rf' ? 27 : 0;
+  }
+
+  private advanceBases(bases: [boolean, boolean, boolean], advance: number): { bases: [boolean, boolean, boolean]; runs: number } {
+    let runs = 0;
+    const next: [boolean, boolean, boolean] = [false, false, false];
+    for (let i = 2; i >= 0; i--) {
+      if (!bases[i]) continue;
+      const dest = i + advance;
+      if (dest >= 3) runs += 1;
+      else next[dest] = true;
+    }
+    if (advance >= 4) runs += 1;
+    else next[advance - 1] = true;
+    return { bases: next, runs };
+  }
+
+  private returnCameraToPlate() {
+    this.followBallCamera = false;
+    if (this.kidGame.active && this.kidGame.mode === 'duel') {
+      this.camGoalPos.set(2.5, 10.5, -84);
+      this.camGoalTarget.set(0, 3.2, 0);
+      this.camGoalFov = this.getResponsiveFov(34, this.camera.aspect);
+      this.camTransitioning = true;
+      return;
+    }
+    // behind the catcher; the umpire steps aside while you bat so he never blocks the pitch
+    this.camGoalPos.set(0.4, 8.2, 19);
+    this.camGoalTarget.set(0, 4.2, -155);
+    this.camGoalFov = this.getResponsiveFov(52, this.camera.aspect);
+    this.camTransitioning = true;
+  }
+
+  private syncMatchToScoreboard() {
+    if (this.kidGame.mode === 'match' || this.kidGame.mode === 'career' || this.kidGame.mode === 'duel') {
+      this.gameState.inning = this.kidGame.inning;
+      this.gameState.isTop = this.kidGame.mode === 'duel';
+      this.gameState.homeScore = this.kidGame.homeScore;
+      this.gameState.awayScore = this.kidGame.awayScore;
+      this.gameState.outs = this.kidGame.outs;
+      this.gameState.strikes = this.kidGame.strikes;
+      this.gameState.balls = this.kidGame.balls;
+      this.gameState.bases = [...this.kidGame.bases] as [boolean, boolean, boolean];
+    } else {
+      this.gameState.bases = [false, false, false];
+    }
+  }
+
+  public startKidGame(
+    diff: DifficultyMode = this.kidGame.difficulty,
+    mode: PlayableGameMode = this.kidGame.mode,
+  ) {
+    const cfg = this.getDifficultyConfig(diff);
+    const isPractice = mode === 'practice';
+    this.kidPaused = false;
+    this.kidGame = {
+      active: true,
+      mode,
+      difficulty: diff,
+      aim: this.kidGame.aim,
+      phase: 'ready',
+      score: 0,
+      bestScore: this.kidGame.bestScore,
+      homeRuns: 0,
+      hits: 0,
+      streak: 0,
+      stars: 0,
+      pitchesLeft: mode === 'derby' ? 10 : 99,
+      totalPitches: 10,
+      inning: 1,
+      totalInnings: 3,
+      homeScore: 0,
+      awayScore: 0,
+      outs: 0,
+      strikes: 0,
+      balls: 0,
+      bases: [false, false, false],
+      pitchKind: 'Fastball',
+      timingProgress: 0,
+      sweetStart: isPractice ? Math.max(0.45, cfg.sweetStart - 0.12) : cfg.sweetStart,
+      sweetEnd: isPractice ? Math.min(1.03, cfg.sweetEnd + 0.06) : cfg.sweetEnd,
+      lastBanner:
+        isPractice
+          ? 'Practice Mode (unscored) — watch the marker reach the gold bar!'
+          : mode === 'derby'
+            ? 'Home Run Derby — aim LF/CF/RF & crush target rings!'
+            : 'Play Ball! 3-inning game vs. Toledo — step up to bat!',
+      lastDistanceFt: 0,
+      lastExitVeloMph: 0,
+      lastPoints: 0,
+      hitTargetBonus: false,
+      paused: false,
+      hintText: isPractice
+        ? 'Hint: Press Space or tap SWING when the dot hits the gold center.'
+        : 'Space: Pitch/Swing · P: Pause · R: Replay',
+    };
+    this.kidPitchDuration = isPractice ? cfg.pitchDur * 1.18 : cfg.pitchDur;
+    this.kidSwung = false;
+    this.kidSwingTimer = 0;
+    this.kidBonusAwarded = false;
+    this.physics.active = false;
+    this.field.derbyTargetsGroup.visible = mode === 'derby' || isPractice;
+    this.strikeZoneGuide.visible = true;
+    this.actors.baseball.position.set(0.8, 5.4, -59);
+    this.careerLevel = null;
+    this.envLock = null;
+    this.hitterBook = newHitterBook();
+    this.atBatPrev = undefined;
+    this.atBatPitch = null;
+    this.atBatPitcher = QUICK_PITCHER[diff];
+    this.kidGame.stats = { pa: 0, ab: 0, h: 0, hr: 0, xbh: 0, rbi: 0, bb: 0, k: 0, maxEv: 0, onbase: 0 };
+    this.kidGame.abMarks = [];
+    this.kidGame.reach = this.batterReach();
+    this.kidGame.aimX = 0;
+    this.kidGame.aimY = 2.45;
+    this.kidGame.opponent = { name: this.atBatPitcher.name, team: mode === 'match' ? 'Toledo' : this.atBatPitcher.team, bio: this.atBatPitcher.bio };
+    this.kidGame.duel = undefined;
+    this.kidGame.career = undefined;
+    this.kidGame.scouting = '';
+    this.kidGame.playLabel = '';
+    this.kidGame.pitchInfo = undefined;
+    if (mode === 'duel') this.setupDuel(diff, null);
+    this.dressPlayers();
+    this.returnCameraToPlate();
+    this.syncMatchToScoreboard();
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+    this.callbacks.onCommentary?.(
+      isPractice
+        ? 'Batting practice underway — take your time and wait for the gold zone.'
+        : mode === 'derby'
+          ? 'Welcome to the Victory Field Home Run Derby!'
+          : 'Play ball! Three innings against Toledo.',
+      'pbp',
+      true,
+    );
+  }
+
+  public toggleKidGame() {
+    if (this.kidGame.active) this.exitKidGame();
+    else this.startKidGame(this.kidGame.difficulty, this.kidGame.mode);
+  }
+
+  public setAttendanceFill(pct: number) {
+    this.targetAttendancePct = THREE.MathUtils.clamp(pct, 0.08, 1);
+    this.audio.setCrowdBaseLevel(this.targetAttendancePct);
+  }
+
+  public triggerEventCelebration(effect: string) {
+    this.cheerTimer = 5.5;
+    this.rowdieCelebrateTimer = 5.0;
+    if (effect === 'fireworks') {
+      this.setHourOfDay(21.2);
+      this.spawnConfetti(new THREE.Vector3(-85, 85, -270));
+      this.spawnConfetti(new THREE.Vector3(75, 92, -260));
+      this.audio.playCheer(1.0);
+    } else if (effect === 'concert') {
+      this.waveProgress = 0;
+      this.spawnConfetti(new THREE.Vector3(0, 38, -280));
+      this.audio.playOrganCharge();
+      this.audio.playCheer(0.95);
+    } else if (effect === 'rowdie') {
+      this.spawnConfetti(new THREE.Vector3(-75, 22, -32));
+      this.audio.playCheer(0.8);
+    } else {
+      this.waveProgress = 0;
+      this.audio.playOrganCharge();
+      this.audio.playCheer(0.75);
+    }
+  }
+
+  public setKidDifficulty(diff: DifficultyMode) {
+    if (this.kidGame.active) this.startKidGame(diff, this.kidGame.mode);
+  }
+
+  public setKidMode(mode: PlayableGameMode) {
+    if (this.kidGame.active) this.startKidGame(this.kidGame.difficulty, mode);
+  }
+
+  public setKidAim(aim: AimZone) {
+    this.kidGame.aim = aim;
+    this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+  }
+
+  public exitKidGame() {
+    this.envLock = null;
+    this.kidGame.active = false;
+    this.dressPlayers();
+    this.kidGame.phase = 'ready';
+    this.followBallCamera = false;
+    this.field.derbyTargetsGroup.visible = false;
+    this.strikeZoneGuide.visible = false;
+    this.playPhase = 'idle';
+    this.phaseTime = 0;
+    this.setCameraPreset('aerial');
+    this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+  }
+
+  // ------------------------------------------------------------------ at-bat engine
+  private isMatchLike() {
+    return this.kidGame.mode === 'match' || this.kidGame.mode === 'career';
+  }
+
+  /** Radius of the bat's sweet area in feet; 0 means the game aims for you. */
+  private batterReach(): number {
+    const kg = this.kidGame;
+    if (kg.mode === 'duel') return 0;
+    if (kg.difficulty === 'easy' || kg.mode === 'practice') return 0;
+    return (kg.difficulty === 'allstar' ? 0.56 : 0.44) + this.perks.contact * 0.035;
+  }
+
+  private emitKid() {
+    const kg = this.kidGame;
+    if (kg.career && kg.phase !== 'finished' && this.careerLevel) {
+      kg.career = { ...kg.career, objectives: this.evaluateObjectives(false, false) };
+    }
+    this.callbacks.onKidGameUpdate?.({ ...kg });
+  }
+
+  private pushMark(pt: ThrownPitch, res: 'S' | 'B' | 'F' | 'X' | 'H') {
+    const spec = PITCHES[pt.type];
+    this.kidGame.abMarks = [...(this.kidGame.abMarks ?? []).slice(-7), { x: pt.x, y: pt.y, short: spec.short, color: spec.color, res }];
+    if (this.kidGame.mode !== 'duel' && this.kidGame.difficulty !== 'easy' && this.atBatPitcher.smarts >= 0.3 && pt.intent) {
+      this.kidGame.scouting = `${this.atBatPitcher.name.split(' ').slice(-1)[0]} ${pt.intent}.`;
+    }
+  }
+
+  public setKidAimPoint(x: number, y: number) {
+    this.kidGame.aimX = THREE.MathUtils.clamp(x, -1.6, 1.6);
+    this.kidGame.aimY = THREE.MathUtils.clamp(y, 0.6, 4.4);
+    if (this.kidGame.phase !== 'pitching') this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+  }
+
+  public pitchNextKidBall() {
+    const kg = this.kidGame;
+    if (!kg.active || kg.phase !== 'ready' || kg.mode === 'duel') return;
+    if (kg.mode === 'derby' && kg.pitchesLeft <= 0) return;
+    const cfg = this.getDifficultyConfig(kg.difficulty);
+    let pitch = choosePitch(this.atBatPitcher, this.hitterBook, {
+      balls: kg.balls,
+      strikes: kg.strikes,
+      outs: kg.outs,
+      runnersOn: kg.bases.filter(Boolean).length,
+      pitchCount: this.gameState.pitchCount,
+      last: this.atBatPrev,
+      sharpness: kg.difficulty === 'easy' ? 0.1 : kg.difficulty === 'allstar' ? 0.55 : 1,
+    });
+    if (kg.mode === 'practice' || kg.mode === 'derby') {
+      // batting practice: mostly hittable strikes, still with real pitch types
+      if (!pitch.strike || Math.random() < 0.55) {
+        const x = gauss() * 0.3;
+        const y = 2.55 + gauss() * 0.3;
+        pitch = { ...pitch, x, y, strike: inZone(x, y) };
+      }
+    }
+    this.startPitchFlight(pitch, kg.mode === 'practice' ? cfg.pitchDur * 1.18 : cfg.pitchDur);
+    kg.lastBanner = `${Math.round(pitch.mph)} mph — read it and swing!`;
+    this.callbacks.onKidGameUpdate?.({ ...kg });
+  }
+
+  private startPitchFlight(pitch: ThrownPitch, baseDur: number) {
+    const kg = this.kidGame;
+    this.atBatPitch = pitch;
+    kg.pitchKind = pitch.type;
+    this.kidPitchDuration = baseDur * (92 / pitch.mph);
+    kg.phase = 'pitching';
+    kg.timingProgress = 0;
+    kg.hitTargetBonus = false;
+    kg.playLabel = '';
+    const spec = PITCHES[pitch.type];
+    kg.pitchInfo = { type: pitch.type, short: spec.short, mph: Math.round(pitch.mph), color: spec.color, x: pitch.x, y: pitch.y, strike: pitch.strike, revealed: false, progress: 0 };
+    this.kidPitchElapsed = 0;
+    this.kidSwung = false;
+    this.kidSwingTimer = 0;
+    this.kidBonusAwarded = false;
+    this.physics.active = false;
+    this.actors.baseball.position.set(0.8, 5.9, -56.5);
+    this.gameState.pitchCount += 1;
+    this.audio.playPitchWhoosh();
+    this.rigs?.play('pitcher', 'pitch', 0.62);
+  }
+
+  public swingKidBat() {
+    const kg = this.kidGame;
+    if (!kg.active || kg.phase !== 'pitching' || this.kidSwung || kg.mode === 'duel') return;
+    const pt = this.atBatPitch;
+    if (!pt) return;
+    this.kidSwung = true;
+    this.kidSwingTimer = 0.001;
+    this.rigs?.play('batter', 'swing', 0.1);
+
+    const center = (kg.sweetStart + kg.sweetEnd) / 2;
+    const risp = kg.bases[1] || kg.bases[2];
+    const window = ((kg.sweetEnd - kg.sweetStart) / 2) * (1 + (risp ? this.perks.clutch * 0.07 : 0)) * (1 + this.perks.contact * 0.03);
+    const timingErr = kg.timingProgress - center;
+    const reach = this.batterReach();
+    const auto = reach === 0;
+    const lift = kg.mode === 'derby' ? 0.2 : 0.1;
+    const aimX = auto ? pt.x + gauss() * 0.04 : (kg.aimX ?? 0);
+    const aimY = auto ? pt.y - lift + gauss() * 0.04 : (kg.aimY ?? 2.45);
+    const contact = evaluateSwing(pt, {
+      timingErr,
+      timingWindow: window,
+      aimX,
+      aimY,
+      reach: auto ? 0.62 : reach,
+      power: 0.55 + this.perks.power * 0.07,
+      bats: 'R',
+      sprayBias: this.getAimSprayDeg(kg.aim) * (auto ? 1 : 0.6),
+    });
+    if (kg.mode === 'derby') kg.pitchesLeft = Math.max(0, kg.pitchesLeft - 1);
+    learn(this.hitterBook, pt, { swung: true, timingErr, whiff: contact.kind === 'whiff', hard: contact.kind === 'inplay' && contact.ev >= 98 });
+    this.resolveContact(pt, contact, true);
+  }
+
+  /** Shared resolution for the player's swings and the AI hitter's swings. */
+  private resolveContact(pt: ThrownPitch, c: Contact, playerBatting: boolean) {
+    const kg = this.kidGame;
+    let finished = false;
+    if (c.kind === 'whiff') {
+      this.audio.playMittPop();
+      this.pushMark(pt, 'S');
+      kg.streak = 0;
+      kg.lastPoints = 0;
+      kg.lastExitVeloMph = 0;
+      const note = `Swing and miss (${c.timingNote})`;
+      if (kg.mode === 'duel') finished = this.duelStrike('Swing and miss', false);
+      else if (this.isMatchLike()) finished = this.recordMatchStrike(note);
+      else {
+        kg.lastBanner = `${note}${pt.strike ? '' : ' — that pitch was off the plate'}`;
+        if (kg.mode === 'practice') kg.hintText = c.timingNote === 'early' ? 'Wait a beat longer.' : c.timingNote === 'late' ? 'Start your swing sooner.' : 'Timing was good, so line the circle up with the ball.';
+      }
+    } else if (c.kind === 'foul') {
+      this.audio.playFoulPing();
+      this.physics.launchBattedBall('foul', c.spray || 50);
+      this.pushMark(pt, 'F');
+      kg.streak = 0;
+      kg.lastPoints = 0;
+      if (kg.mode === 'duel' || this.isMatchLike()) {
+        if (kg.strikes < 2) kg.strikes += 1;
+        kg.lastBanner = `${kg.mode === 'duel' ? `${kg.duel?.batter.name} fouls it off` : 'Foul ball'} (${kg.balls}-${kg.strikes})`;
+      } else {
+        kg.lastBanner = `Foul ball — you were ${c.timingNote}.`;
+      }
+    } else {
+      const sim = this.physics.simulateBattedBall(c.ev, c.la, c.spray, c.backspin, c.sidespin);
+      const fielders = Object.values(this.actors.players)
+        .filter((pl) => pl.team === 'home' && pl.role !== 'catcher')
+        .map((pl) => ({ role: pl.role, x: pl.homePos.x, z: pl.homePos.z }));
+      const call = callPlay(c, sim, fielders);
+      this.physics.launchCustom(c.ev, c.la, c.spray, c.backspin, c.sidespin);
+      this.activeRecord = [this.physics.pos.clone()];
+      kg.lastExitVeloMph = Math.round(c.ev);
+      kg.playLabel = `${cap(call.label)} · ${c.ev.toFixed(0)} mph · ${c.la.toFixed(0)}° · ${Math.round(sim.carry)} ft`;
+      this.lastReplayLabel = `${call.label.toUpperCase()} · ${c.ev.toFixed(0)} mph`;
+      this.pushMark(pt, call.kind === 'out' ? 'X' : 'H');
+      finished = playerBatting ? this.applyHitForPlayer(call, c) : this.applyHitForAi(call, c);
+      const big = call.kind === 'homerun' || call.kind === 'double' || call.kind === 'triple';
+      this.followBallCamera = big ? this.followStyle !== 'off' : this.followBallMode;
+    }
+    this.atBatPrev = pt;
+    if (kg.phase !== 'finished' && !finished) {
+      kg.phase = 'result';
+      this.kidResultTimer = this.followBallCamera ? 3.6 : c.kind === 'inplay' ? 2.8 : 1.6;
+    }
+    if ((kg.mode === 'derby' || kg.mode === 'match') && kg.score > kg.bestScore) {
+      kg.bestScore = kg.score;
+      try {
+        localStorage.setItem('vf-kids-best-score', String(kg.bestScore));
+      } catch {
+        // ignore
+      }
+    }
+    this.gameState.lastCall = kg.lastBanner;
+    this.syncMatchToScoreboard();
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.emitKid();
+  }
+
+  private applyHitForPlayer(call: PlayCall, c: Contact): boolean {
+    const kg = this.kidGame;
+    const st = kg.stats;
+    const ev = c.ev.toFixed(0);
+    if (st) st.maxEv = Math.max(st.maxEv, Math.round(c.ev));
+    if (call.kind === 'out') {
+      this.audio.playBatCrack(0.5);
+      kg.streak = 0;
+      kg.lastPoints = 0;
+      if (this.isMatchLike()) {
+        if (st) {
+          st.pa += 1;
+          st.ab += 1;
+        }
+        kg.balls = 0;
+        kg.strikes = 0;
+        kg.abMarks = [];
+        kg.outs += 1;
+        let runs = 0;
+        if (kg.outs < 3 && kg.bases[2] && /flied/.test(call.label)) {
+          kg.bases[2] = false;
+          runs = 1;
+          kg.homeScore += 1;
+          if (st) st.rbi += 1;
+        }
+        kg.lastBanner = `${cap(call.label)}${runs ? ' — sac fly, run scores!' : ''} (${kg.outs} out${kg.outs === 1 ? '' : 's'})`;
+        this.audio.playUmpireCall('out');
+        this.callbacks.onCommentary?.(`${cap(call.label)}.`, 'pbp');
+        if (kg.outs >= 3) return this.handleInningEnd();
+        if (runs) return this.checkWalkoff();
+        return false;
+      }
+      kg.lastBanner = `${cap(call.label)} (${ev} mph)`;
+      if (kg.mode === 'practice') {
+        kg.hintText = c.la < 10 ? 'Topped it: aim a little under the ball to lift it.' : c.la > 40 ? 'Got under it: aim a touch higher.' : 'Hit hard, right at a fielder. Pull or push it with timing.';
+      }
+      return false;
+    }
+    const bases = call.kind === 'homerun' ? 4 : call.kind === 'triple' ? 3 : call.kind === 'double' ? 2 : 1;
+    this.audio.playBatCrack(bases === 4 ? 1 : bases >= 2 ? 0.82 : 0.62);
+    this.audio.playCheer(bases === 4 ? 1 : bases >= 2 ? 0.75 : 0.45);
+    kg.hits += 1;
+    kg.stars += bases === 4 ? 3 : bases >= 2 ? 2 : 1;
+    if (st) {
+      st.pa += 1;
+      st.ab += 1;
+      st.h += 1;
+      st.onbase += 1;
+      if (bases >= 2) st.xbh += 1;
+      if (bases === 4) st.hr += 1;
+    }
+    if (bases === 4) kg.homeRuns += 1;
+    kg.streak = bases === 4 ? kg.streak + 1 : 0;
+    const mult = Math.min(3, 1 + Math.floor((Math.max(1, kg.streak) - 1) / 2));
+    const basePts = kg.difficulty === 'pro' ? 500 : kg.difficulty === 'allstar' ? 350 : 250;
+    const pts = kg.mode === 'practice' ? 0 : bases === 4 ? basePts * mult : bases >= 2 ? 150 : 75;
+    kg.score += pts;
+    kg.lastPoints = pts;
+    if (this.isMatchLike()) {
+      const res = this.advanceBases(kg.bases, bases);
+      kg.bases = res.bases;
+      kg.homeScore += res.runs;
+      if (st) st.rbi += res.runs;
+      kg.strikes = 0;
+      kg.balls = 0;
+      kg.abMarks = [];
+      kg.lastBanner =
+        bases === 4
+          ? res.runs > 1
+            ? `${res.runs}-RUN HOME RUN! (${ev} mph)`
+            : `SOLO HOME RUN! (${ev} mph)`
+          : `${cap(call.label)}${res.runs ? ` — ${res.runs === 1 ? 'a run scores' : `${res.runs} runs score`}!` : '!'}`;
+    } else {
+      kg.lastBanner =
+        bases === 4
+          ? kg.mode === 'derby' && mult > 1
+            ? `HOME RUN! ${mult}x STREAK (${ev} mph)`
+            : `HOME RUN! (${ev} mph)`
+          : `${cap(call.label)} (${ev} mph)`;
+    }
+    if (bases === 4) {
+      this.cheerTimer = 4.6;
+      this.rowdieCelebrateTimer = 4.6;
+      this.waveProgress = 0;
+      this.spawnConfetti(new THREE.Vector3(0, 2, -20));
+      this.rigs?.play('batter', 'celebrate');
+      if (kg.mode !== 'practice') this.callbacks.onBattingBoost?.(6, 4500, 'Home Run excitement drew walk-up fans!');
+      this.callbacks.onHomeRunHit?.();
+      this.callbacks.onCommentary?.(`High and deep — gone! ${ev} miles per hour off the bat!`, 'pbp', true);
+    } else {
+      this.cheerTimer = bases >= 2 ? 2.8 : 1.8;
+      if (bases >= 2 && kg.mode !== 'practice') this.callbacks.onBattingBoost?.(3, 1800, 'Big hit energized the crowd!');
+      this.callbacks.onCommentary?.(`${cap(call.label)}!`, 'pbp');
+    }
+    if (this.isMatchLike()) return this.checkWalkoff();
+    return false;
+  }
+
+  private applyHitForAi(call: PlayCall, c: Contact): boolean {
+    const kg = this.kidGame;
+    const d = kg.duel;
+    if (!d) return false;
+    const who = d.batter.name;
+    if (call.kind === 'out') {
+      this.audio.playBatCrack(0.5);
+      this.audio.playCheer(0.4);
+      kg.outs += 1;
+      kg.balls = 0;
+      kg.strikes = 0;
+      kg.abMarks = [];
+      let runs = 0;
+      if (kg.outs < 3 && kg.bases[2] && /flied/.test(call.label)) {
+        kg.bases[2] = false;
+        runs = 1;
+        kg.awayScore += 1;
+        d.r += 1;
+      }
+      kg.lastBanner = `${who} ${call.label}${runs ? ' — sac fly, a run scores' : ''} (${kg.outs} out${kg.outs === 1 ? '' : 's'})`;
+      this.cheerTimer = 1.6;
+      this.nextDuelBatter();
+      if (kg.outs >= 3) return this.duelInningEnd();
+      return false;
+    }
+    const bases = call.kind === 'homerun' ? 4 : call.kind === 'triple' ? 3 : call.kind === 'double' ? 2 : 1;
+    this.audio.playBatCrack(bases === 4 ? 1 : 0.7);
+    if (bases >= 2) this.audio.playBoo();
+    const res = this.advanceBases(kg.bases, bases);
+    kg.bases = res.bases;
+    kg.awayScore += res.runs;
+    d.r += res.runs;
+    d.h += 1;
+    kg.balls = 0;
+    kg.strikes = 0;
+    kg.abMarks = [];
+    kg.lastBanner = `${who}: ${call.label}${res.runs ? ` — ${res.runs === 1 ? 'a run scores' : `${res.runs} runs score`}` : ''} (${c.ev.toFixed(0)} mph)`;
+    this.callbacks.onCommentary?.(`${who} with a ${call.label}.`, 'pbp');
+    this.nextDuelBatter();
+    return false;
+  }
+
+  private finishTakenPitch() {
+    const kg = this.kidGame;
+    const pt = this.atBatPitch;
+    if (!pt) return;
+    let finished = false;
+    if (kg.mode !== 'duel') learn(this.hitterBook, pt, { swung: false });
+    this.pushMark(pt, pt.strike ? 'S' : 'B');
+    if (kg.mode === 'derby') {
+      kg.pitchesLeft = Math.max(0, kg.pitchesLeft - 1);
+      kg.streak = 0;
+      kg.lastBanner = pt.strike ? 'Taken for a strike. Swing at strikes in the Derby!' : 'Ball — good take, it still costs a pitch.';
+    } else if (kg.mode === 'practice') {
+      kg.lastBanner = pt.strike ? 'Strike — that one was hittable.' : 'Ball — nice take.';
+    } else if (kg.mode === 'duel') {
+      finished = pt.strike ? this.duelStrike('Called strike', true) : this.duelBall();
+    } else {
+      finished = pt.strike ? this.recordMatchStrike('Called strike') : this.recordBall();
+    }
+    this.atBatPrev = pt;
+    kg.lastPoints = 0;
+    if (!finished && kg.phase !== 'finished') {
+      kg.phase = 'result';
+      this.kidResultTimer = 1.4;
+    }
+    this.syncMatchToScoreboard();
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.emitKid();
+  }
+
+  private forceWalk(): number {
+    const b = this.kidGame.bases;
+    let runs = 0;
+    if (b[0]) {
+      if (b[1]) {
+        if (b[2]) runs = 1;
+        b[2] = true;
+      }
+      b[1] = true;
+    }
+    b[0] = true;
+    return runs;
+  }
+
+  private recordBall(): boolean {
+    const kg = this.kidGame;
+    kg.balls += 1;
+    if (kg.balls >= 4) {
+      kg.balls = 0;
+      kg.strikes = 0;
+      const runs = this.forceWalk();
+      kg.homeScore += runs;
+      if (kg.stats) {
+        kg.stats.bb += 1;
+        kg.stats.pa += 1;
+        kg.stats.onbase += 1;
+        kg.stats.rbi += runs;
+      }
+      kg.abMarks = [];
+      this.atBatPrev = undefined;
+      kg.lastBanner = runs ? 'Ball four with the bases loaded — a run scores!' : 'Ball four. Take your base.';
+      this.audio.playUmpireCall('safe');
+      return this.checkWalkoff();
+    }
+    kg.lastBanner = `Ball ${kg.balls} (${kg.balls}-${kg.strikes})`;
+    return false;
+  }
+
+  // ------------------------------------------------------------------ Pitcher's Duel
+  private setupDuel(diff: DifficultyMode, level: CareerLevel | null) {
+    const kg = this.kidGame;
+    this.duelLineup = level?.lineup ?? DUEL_LINEUP[diff];
+    this.duelIdx = 0;
+    kg.duel = { batter: { ...this.duelLineup[0] }, arsenal: [...(level?.arsenal ?? DUEL_ARSENAL)], k: 0, bb: 0, h: 0, r: 0, pitchCount: 0, fatigue: 0 };
+    kg.inning = level?.setup.startInning ?? 1;
+    kg.totalInnings = level ? level.setup.startInning + level.setup.innings - 1 : 3;
+    kg.homeScore = level?.setup.home ?? 2;
+    kg.awayScore = level?.setup.away ?? 0;
+    kg.outs = level?.setup.outs ?? 0;
+    kg.bases = level ? ([...level.setup.bases] as [boolean, boolean, boolean]) : [false, false, false];
+    kg.opponent = { name: 'Opposing lineup', team: level ? 'the visitors' : diff === 'pro' ? 'Capital City Monarchs' : 'Ohio Valley Ironmen', bio: '' };
+    kg.reach = 0;
+    kg.lastBanner = level ? `${level.title} — protect the lead` : `Pitcher's Duel — protect a ${kg.homeScore}-${kg.awayScore} lead for ${kg.totalInnings} innings`;
+    kg.hintText = 'Pick a pitch, tap a target, then stop the meter in the center.';
+    this.field.derbyTargetsGroup.visible = false;
+  }
+
+  public throwDuelPitch(type: string, tx: number, ty: number, meter: number) {
+    const kg = this.kidGame;
+    const d = kg.duel;
+    if (!kg.active || kg.mode !== 'duel' || kg.phase !== 'ready' || !d) return;
+    const spec = PITCHES[type as PitchType];
+    if (!spec) return;
+    const m = THREE.MathUtils.clamp(meter, -1, 1);
+    const sd = Math.max(0.03, 0.05 + Math.abs(m) * 0.5 + d.fatigue * 0.25 - this.perks.command * 0.012);
+    const x = tx + gauss() * sd + m * 0.22;
+    const y = ty + gauss() * sd;
+    const mph = spec.mph + (Math.abs(m) < 0.12 ? 1.5 : 0) - d.fatigue * 3 + gauss() * 0.6;
+    const pitch: ThrownPitch = {
+      type: spec.type,
+      mph,
+      targetX: tx,
+      targetY: ty,
+      x,
+      y,
+      breakX: spec.breakX * (1 - d.fatigue * 0.3),
+      breakY: spec.breakY * (1 - d.fatigue * 0.3),
+      strike: inZone(x, y),
+      intent: '',
+    };
+    d.pitchCount += 1;
+    d.fatigue = Math.max(0, (d.pitchCount - 25) / 40);
+    d.target = { x: tx, y: ty };
+    this.duelAiSwing = aiHitterSwing(d.batter, pitch, { balls: kg.balls, strikes: kg.strikes }, this.atBatPrev);
+    this.duelSwingDone = false;
+    const cfg = this.getDifficultyConfig(kg.difficulty);
+    this.startPitchFlight(pitch, cfg.pitchDur);
+    if (kg.pitchInfo) kg.pitchInfo.revealed = true;
+    kg.lastBanner = `${spec.type} · ${Math.round(mph)} mph`;
+    this.callbacks.onKidGameUpdate?.({ ...kg });
+  }
+
+  private duelStrike(msg: string, looking: boolean): boolean {
+    const kg = this.kidGame;
+    const d = kg.duel;
+    if (!d) return false;
+    kg.strikes += 1;
+    if (kg.strikes >= 3) {
+      d.k += 1;
+      kg.outs += 1;
+      kg.strikes = 0;
+      kg.balls = 0;
+      kg.abMarks = [];
+      this.audio.playUmpireCall('out');
+      this.audio.playCheer(0.7);
+      this.cheerTimer = 2.4;
+      kg.lastBanner = `STRIKEOUT! ${d.batter.name} ${looking ? 'is caught looking' : 'goes down swinging'} (${kg.outs} out${kg.outs === 1 ? '' : 's'})`;
+      this.callbacks.onCommentary?.(`Struck him out! ${d.batter.name} ${looking ? 'watched strike three' : 'swung through it'}.`, 'pbp');
+      this.nextDuelBatter();
+      if (kg.outs >= 3) return this.duelInningEnd();
+      return false;
+    }
+    this.audio.playUmpireCall('strike');
+    kg.lastBanner = `${msg} (${kg.balls}-${kg.strikes})`;
+    return false;
+  }
+
+  private duelBall(): boolean {
+    const kg = this.kidGame;
+    const d = kg.duel;
+    if (!d) return false;
+    kg.balls += 1;
+    if (kg.balls >= 4) {
+      kg.balls = 0;
+      kg.strikes = 0;
+      kg.abMarks = [];
+      const runs = this.forceWalk();
+      kg.awayScore += runs;
+      d.r += runs;
+      d.bb += 1;
+      kg.lastBanner = `Ball four — ${d.batter.name} walks${runs ? ' and a run is forced in' : ''}.`;
+      this.nextDuelBatter();
+      return false;
+    }
+    kg.lastBanner = `Ball ${kg.balls} (${kg.balls}-${kg.strikes})`;
+    return false;
+  }
+
+  private nextDuelBatter() {
+    const d = this.kidGame.duel;
+    if (!d || !this.duelLineup.length) return;
+    this.duelIdx = (this.duelIdx + 1) % this.duelLineup.length;
+    d.batter = { ...this.duelLineup[this.duelIdx] };
+    this.atBatPrev = undefined;
+    this.dressPlayers();
+  }
+
+  private duelInningEnd(): boolean {
+    const kg = this.kidGame;
+    kg.outs = 0;
+    kg.balls = 0;
+    kg.strikes = 0;
+    kg.bases = [false, false, false];
+    if (kg.inning >= kg.totalInnings) return this.endMatch();
+    const rate = this.careerLevel?.otherSideRunRate ?? 0.3;
+    const ours = Math.random() < rate ? 1 : 0;
+    kg.homeScore += ours;
+    kg.inning += 1;
+    kg.lastBanner = `Side retired!${ours ? ' Your offense adds a run.' : ''} Inning ${kg.inning}.`;
+    return false;
+  }
+
+  // ------------------------------------------------------------------ Career
+  public startCareerLevel(level: CareerLevel, perks: { contact: number; power: number; eye: number; clutch: number; command: number }) {
+    this.startKidGame(level.difficulty, level.kind === 'pitch' ? 'duel' : 'career');
+    this.envLock = null;
+    this.setHourOfDay(level.hour);
+    this.setWeather(level.weather);
+    this.envLock = { hour: level.hour, weather: level.weather };
+    this.perks = { ...perks };
+    this.careerLevel = level;
+    const kg = this.kidGame;
+    if (level.kind === 'pitch') {
+      this.setupDuel(level.difficulty, level);
+    } else {
+      kg.inning = level.setup.startInning;
+      kg.totalInnings = level.setup.startInning + level.setup.innings - 1;
+      kg.outs = level.setup.outs;
+      kg.bases = [...level.setup.bases] as [boolean, boolean, boolean];
+      kg.homeScore = level.setup.home;
+      kg.awayScore = level.setup.away;
+      if (level.pitcher) {
+        this.atBatPitcher = level.pitcher;
+        kg.opponent = { name: level.pitcher.name, team: level.pitcher.team, bio: level.pitcher.bio };
+      }
+      kg.reach = this.batterReach();
+      kg.lastBanner = `${level.title} — ${level.setting}`;
+      kg.hintText = kg.reach ? 'Drag the circle where the ball will cross. Space or tap to swing.' : 'Space or tap SWING when the ball reaches the plate.';
+    }
+    kg.career = { levelId: level.id, title: level.title, objectives: level.objectives.map((o) => ({ label: o.label, done: false })) };
+    this.dressPlayers();
+    this.returnCameraToPlate();
+    this.syncMatchToScoreboard();
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.emitKid();
+  }
+
+  private playerName = 'ROOKIE';
+  public setPlayerName(name: string) {
+    this.playerName = (name || 'Rookie').toUpperCase().slice(0, 14);
+  }
+
+  /** Dresses the scene for the current mode: who bats, names on jerseys, batter handedness. */
+  private dressPlayers() {
+    const kg = this.kidGame;
+    const b = this.actors.players.batter;
+    let hand: 'R' | 'L' = 'R';
+    if (kg.active && kg.mode === 'duel' && kg.duel) {
+      hand = kg.duel.batter.bats;
+      this.rigs?.setBattingTeam('away');
+      const num = String(((kg.duel.batter.name.length * 7) % 60) + 1);
+      this.rigs?.setNameplate('batter', kg.duel.batter.name.split(' ').slice(-1)[0], num);
+      this.rigs?.setNameplate('pitcher', this.playerName, '27');
+    } else if (kg.active) {
+      this.rigs?.setBattingTeam('home');
+      this.rigs?.setNameplate('batter', this.playerName, '27');
+      this.rigs?.setNameplate('pitcher', (this.atBatPitcher.name.replace(/".*"\s*/, '').split(' ').slice(-1)[0] || 'ACE'), String((this.atBatPitcher.name.length * 3) % 50 + 10));
+    } else {
+      this.rigs?.setBattingTeam('away');
+      this.rigs?.setNameplate('batter', 'MERCER', '27');
+      this.rigs?.setNameplate('pitcher', 'CALLOWAY', '34');
+    }
+    if (b) {
+      b.homePos.x = hand === 'L' ? 3.6 : -3.6;
+      b.group.position.x = b.homePos.x;
+      b.group.rotation.y = hand === 'L' ? -Math.PI * 0.48 : Math.PI * 0.48;
+    }
+    this.rigs?.setBatterHand(hand);
+  }
+
+  public setPerks(perks: { contact: number; power: number; eye: number; clutch: number; command: number }) {
+    this.perks = { ...perks };
+    this.kidGame.reach = this.batterReach();
+  }
+
+  private recordMatchStrike(msg: string): boolean {
+    this.kidGame.strikes += 1;
+    if (this.kidGame.strikes >= 3) {
+      this.kidGame.strikes = 0;
+      this.kidGame.balls = 0;
+      this.kidGame.outs += 1;
+      this.kidGame.abMarks = [];
+      this.atBatPrev = undefined;
+      if (this.kidGame.stats) {
+        this.kidGame.stats.k += 1;
+        this.kidGame.stats.pa += 1;
+        this.kidGame.stats.ab += 1;
+      }
+      if (this.kidGame.outs >= 3) {
+        return this.handleInningEnd();
+      }
+      this.audio.playUmpireCall('out');
+      this.kidGame.lastBanner = `STRIKE THREE! (${this.kidGame.outs} out${this.kidGame.outs > 1 ? 's' : ''})`;
+      this.callbacks.onCommentary?.(`Strike three! Batter is out.`, 'pbp');
+    } else {
+      this.audio.playUmpireCall('strike');
+      this.kidGame.lastBanner = `${msg} (${this.kidGame.balls}-${this.kidGame.strikes})`;
+    }
+    return false;
+  }
+
+  private handleInningEnd(): boolean {
+    const kg = this.kidGame;
+    kg.outs = 0;
+    kg.bases = [false, false, false];
+    kg.abMarks = [];
+    const career = kg.mode === 'career';
+    if (kg.inning >= kg.totalInnings && (career || kg.homeScore !== kg.awayScore)) {
+      return this.endMatch();
+    }
+    // Opponent's half-inning is simulated quickly
+    const rate = career ? (this.careerLevel?.otherSideRunRate ?? 0) : 0.42;
+    const awayRuns = Math.random() < rate ? (Math.random() < 0.25 ? 2 : 1) : 0;
+    kg.awayScore += awayRuns;
+    kg.inning += 1;
+    const opp = kg.opponent?.team ?? 'Toledo';
+    kg.lastBanner =
+      awayRuns > 0
+        ? `3 outs! ${opp} scored ${awayRuns} — your half of the ${kg.inning}${this.ordinal(kg.inning)} is up!`
+        : `3 outs! Scoreless frame — your half of the ${kg.inning}${this.ordinal(kg.inning)} is up!`;
+    return false;
+  }
+
+  private ordinal(n: number) {
+    const s = ['th', 'st', 'nd', 'rd'];
+    const v = n % 100;
+    return s[(v - 20) % 10] || s[v] || s[0];
+  }
+
+  /** Ends a match, Career level or Pitcher's Duel and reports the result. */
+  private endMatch(): boolean {
+    const kg = this.kidGame;
+    kg.phase = 'finished';
+    const won = kg.homeScore > kg.awayScore;
+    const opp = kg.opponent?.team ?? 'Toledo';
+    kg.lastBanner = won
+      ? `${kg.mode === 'match' ? 'INDIANS WIN' : 'YOU WIN'} ${kg.homeScore}–${kg.awayScore}!`
+      : `Final: ${opp} ${kg.awayScore}–${kg.homeScore}`;
+    if (this.careerLevel) this.finishCareer(won);
+    this.callbacks.onRoundFinished?.({
+      mode: kg.mode,
+      difficulty: kg.difficulty,
+      score: kg.score,
+      homeRuns: kg.homeRuns,
+      hits: kg.hits,
+    });
+    const celebrate = kg.career ? !!kg.career.won : won;
+    if (celebrate) {
+      this.cheerTimer = 5.0;
+      this.spawnConfetti(new THREE.Vector3(0, 2, -20));
+      this.rigs?.play('pitcher', 'celebrate');
+      this.callbacks.onCommentary?.(
+        kg.mode === 'match' ? `Indians win it ${kg.homeScore} to ${kg.awayScore} at Victory Field!` : `That's the ballgame! ${kg.lastBanner}`,
+        'pbp',
+        true,
+      );
+    }
+    return true;
+  }
+
+  /** Walk-off: the home side takes the lead in the last inning. */
+  private checkWalkoff(): boolean {
+    const kg = this.kidGame;
+    if ((kg.mode === 'match' || kg.mode === 'career') && kg.inning >= kg.totalInnings && kg.homeScore > kg.awayScore) {
+      this.rigs?.play('batter', 'celebrate');
+      this.callbacks.onCommentary?.('Walk-off! They are mobbing at home plate!', 'pbp', true);
+      return this.endMatch();
+    }
+    return false;
+  }
+
+  private evaluateObjectives(final: boolean, won: boolean) {
+    const lvl = this.careerLevel;
+    if (!lvl) return [];
+    const st = this.kidGame.stats ?? { pa: 0, ab: 0, h: 0, hr: 0, xbh: 0, rbi: 0, bb: 0, k: 0, maxEv: 0, onbase: 0 };
+    const d = this.kidGame.duel;
+    return lvl.objectives.map((o) => {
+      let done = false;
+      switch (o.type) {
+        case 'win': done = final && won; break;
+        case 'hits': done = st.h >= o.target; break;
+        case 'hr': done = st.hr >= o.target; break;
+        case 'rbi': done = st.rbi >= o.target; break;
+        case 'xbh': done = st.xbh >= o.target; break;
+        case 'walks': done = st.bb >= o.target; break;
+        case 'onbase': done = st.onbase >= o.target; break;
+        case 'ev': done = st.maxEv >= o.target; break;
+        case 'maxK': done = final && st.k <= o.target; break;
+        case 'k': done = (d?.k ?? 0) >= o.target; break;
+        case 'maxRuns': done = final && (d?.r ?? 0) <= o.target; break;
+        case 'maxWalks': done = final && (d?.bb ?? 0) <= o.target; break;
+      }
+      return { label: o.label, done };
+    });
+  }
+
+  private finishCareer(won: boolean) {
+    const lvl = this.careerLevel;
+    const kg = this.kidGame;
+    if (!lvl || !kg.career) return;
+    const objs = this.evaluateObjectives(true, won);
+    const passed = objs[0]?.done ?? false;
+    const stars = passed ? 1 + objs.slice(1).filter((o) => o.done).length : 0;
+    kg.career = { ...kg.career, objectives: objs, won: passed, stars };
+    kg.lastBanner = passed ? `${lvl.title} complete! ${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}` : `${lvl.title}: objective missed. Try again!`;
+    this.callbacks.onCareerFinished?.({ levelId: lvl.id, won: passed, stars, objectives: objs });
+  }
+
+  private spawnConfetti(origin: THREE.Vector3) {
+    this.confettiActive = true;
+    for (let i = 0; i < this.confettiParticles.length; i++) {
+      const p = this.confettiParticles[i];
+      p.x = origin.x + (Math.random() - 0.5) * 4;
+      p.y = origin.y + 7.5;
+      p.z = origin.z + (Math.random() - 0.5) * 4;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 12 + Math.random() * 28;
+      p.vx = Math.cos(a) * spd;
+      p.vy = 22 + Math.random() * 26;
+      p.vz = Math.sin(a) * spd;
+      p.rx = Math.random() * 6;
+      p.ry = Math.random() * 6;
+      p.life = 2.6 + Math.random() * 1.6;
+    }
+  }
+
+  private applyEnvironmentState(initial = false) {
+    const h = this.hourOfDay;
+    // Daylight factor: 0 = deep night, 1 = midday
+    const dayAngle = ((h - 6) / 12) * Math.PI; // 6am -> 0, 12pm -> PI/2, 6pm -> PI
+    const sunElev = Math.sin(dayAngle);
+    const isDay = sunElev > 0;
+
+    // Position sun arc across Victory Field (rising east/RF, setting west/LF behind downtown sky!)
+    const sunX = Math.cos(dayAngle) * 580;
+    const sunY = Math.max(sunElev * 520, 45);
+    const sunZ = -180 + Math.sin(dayAngle) * 160;
+    this.sunLight.position.set(isDay ? sunX : -220, isDay ? sunY : 360, isDay ? sunZ : 240);
+
+    // Blend sky zenith & horizon colors smoothly
+    const top = new THREE.Color();
+    const hor = new THREE.Color();
+    let glowStrength = 0.0;
+    let lightNightMix = 0.0; // 0 = full day, 1 = full night (stadium lights ON!)
+
+    if (sunElev > 0.25) {
+      top.copy(_zenithDay);
+      hor.copy(_horizonDay);
+      glowStrength = 0.55;
+      lightNightMix = 0;
+    } else if (sunElev > -0.14) {
+      const t = (sunElev + 0.14) / 0.39; // 0 = night edge, 1 = golden edge
+      if (t > 0.5) {
+        const k = (t - 0.5) * 2;
+        top.lerpColors(_zenithSunset, _zenithDay, k);
+        hor.lerpColors(_horizonSunset, _horizonDay, k);
+        glowStrength = THREE.MathUtils.lerp(1.0, 0.55, k);
+        lightNightMix = THREE.MathUtils.lerp(0.65, 0.0, k);
+      } else {
+        const k = t * 2;
+        top.lerpColors(_zenithNight, _zenithSunset, k);
+        hor.lerpColors(_horizonNight, _horizonSunset, k);
+        glowStrength = THREE.MathUtils.lerp(0.0, 1.0, k);
+        lightNightMix = THREE.MathUtils.lerp(1.0, 0.65, k);
+      }
+    } else {
+      top.copy(_zenithNight);
+      hor.copy(_horizonNight);
+      glowStrength = 0.0;
+      lightNightMix = 1.0;
+    }
+
+    // Weather atmosphere override
+    const isRain = this.weather === 'rain' || this.weather === 'storm';
+    const isSnow = this.weather === 'snow';
+    const isFog = this.weather === 'fog';
+    const isOvercast = this.weather === 'overcast' || isRain || isSnow || isFog;
+
+    if (this.weather === 'storm') {
+      top.lerp(_stormColor, 0.85);
+      hor.lerp(_stormColor, 0.8);
+      glowStrength *= 0.1;
+      lightNightMix = Math.max(lightNightMix, 0.85);
+    } else if (isFog) {
+      top.lerp(new THREE.Color(0x9caab6), 0.84);
+      hor.lerp(new THREE.Color(0xd2dbe2), 0.88);
+      glowStrength *= 0.15;
+      lightNightMix = Math.max(lightNightMix, 0.52);
+    } else if (this.weather === 'rain' || this.weather === 'overcast') {
+      top.lerp(_overcastColor, 0.72);
+      hor.lerp(_overcastColor, 0.68);
+      glowStrength *= 0.2;
+      lightNightMix = Math.max(lightNightMix, 0.45);
+    } else if (this.weather === 'snow') {
+      top.lerp(new THREE.Color(0x9aaec2), 0.75);
+      hor.lerp(new THREE.Color(0xcad5e2), 0.72);
+      glowStrength *= 0.25;
+      lightNightMix = Math.max(lightNightMix, 0.3);
+    }
+
+    this.skyMat.uniforms.topColor.value.copy(top);
+    this.skyMat.uniforms.horizonColor.value.copy(hor);
+    this.skyMat.uniforms.sunDir.value.copy(this.sunLight.position).normalize();
+    this.skyMat.uniforms.sunGlowStrength.value = glowStrength;
+    this.skyMat.uniforms.sunGlowColor.value.copy(sunElev > 0.25 ? _sunColorDay : _sunColorSunset);
+
+    // Match fog to horizon seamlessly
+    const fog = this.scene.fog as THREE.FogExp2;
+    fog.color.copy(hor);
+    fog.density =
+      this.weather === 'fog'
+        ? 0.00245
+        : this.weather === 'storm'
+          ? 0.00095
+          : this.weather === 'rain'
+            ? 0.00072
+            : this.weather === 'snow'
+              ? 0.0008
+              : this.weather === 'overcast'
+                ? 0.00052
+                : 0.00024;
+
+    // Stars & cloud visibility
+    this.starMat.opacity = isOvercast ? 0 : Math.max(0, lightNightMix - 0.35) * 1.1;
+    this.clouds.forEach((cg) => {
+      cg.visible = this.weather !== 'clear' ? true : true;
+      cg.children.forEach((m) => {
+        const mat = (m as THREE.Mesh).material as THREE.MeshStandardMaterial;
+        if (this.weather === 'storm') {
+          mat.color.setHex(0x283240);
+          mat.opacity = 0.92;
+        } else if (isOvercast) {
+          mat.color.setHex(0x8894a1);
+          mat.opacity = 0.88;
+        } else {
+          mat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0xffbfa0), glowStrength * 0.45);
+          mat.opacity = this.weather === 'partly' ? 0.82 : 0.42;
+        }
+      });
+    });
+
+    // Crisp warm-sun vs cool-sky contrast — rich architectural depth without harsh glare!
+    const baseSun = sunElev > 0.2 ? 1.88 : sunElev > -0.08 ? 1.24 : 0.52;
+    this.sunLight.intensity =
+      (isOvercast ? baseSun * 0.62 : baseSun) + this.lightningFlash * 1.8;
+    this.sunLight.color.copy(
+      this.lightningFlash > 0.2
+        ? new THREE.Color(0xcbd5e1)
+        : sunElev > 0.25
+          ? _sunColorDay
+          : sunElev > -0.08
+            ? _sunColorSunset
+            : _moonColor,
+    );
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.76, 0.42 + lightNightMix * 0.22, lightNightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.56, lightNightMix);
+
+    // Gentle stadium lights & subtle glow cones (never blinding!)
+    const towerGlow = THREE.MathUtils.clamp(lightNightMix * 0.95, 0, 1);
+    this.stadium.floodlightHeads.forEach((m) => {
+      m.emissiveIntensity = 0.08 + towerGlow * 0.78;
+    });
+    this.stadium.floodlightCones.forEach((cone) => {
+      const cm = cone.material as THREE.MeshBasicMaterial;
+      cm.opacity = towerGlow * 0.06;
+      cone.visible = towerGlow > 0.2;
+    });
+
+    // Skyline & stadium suite warm windows (soft cozy glow, not neon!)
+    this.skyline.windowMaterials.forEach((m) => {
+      m.emissiveIntensity = 0.04 + lightNightMix * 0.4;
+    });
+    this.stadium.windowMats.forEach((m) => {
+      m.emissiveIntensity = 0.06 + lightNightMix * 0.36;
+    });
+    this.venues.emissiveMats.forEach((m) => {
+      m.emissiveIntensity = 0.16 + lightNightMix * 0.28;
+    });
+
+    // Precipitation, umbrellas & matte rain-dampened turf (zero harsh plastic glare!)
+    this.rainLines.visible = isRain;
+    this.snowPoints.visible = isSnow;
+    this.actors.crowd.umbrellas.visible = isRain;
+    this.field.fieldMaterial.roughness = isRain ? 0.86 : 0.96;
+    this.field.fieldMaterial.color.setHex(isRain ? 0xcad6cf : 0xffffff);
+
+    if (!initial) {
+      this.updateScoreboardTexture();
+    }
+  }
+
+  private formatClockText() {
+    const h24 = Math.floor(this.hourOfDay);
+    const mins = Math.floor((this.hourOfDay - h24) * 60);
+    const ampm = h24 >= 12 ? 'PM' : 'AM';
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+    return `${h12}:${String(mins).padStart(2, '0')} ${ampm}`;
+  }
+
+  private updateScoreboardTexture() {
+    const tel = this.physics ? this.physics.getTelemetry() : { lastExitVeloMph: 0, lastProjectedDistFt: 0 };
+    this.stadium.scoreboard.update(this.gameState, this.formatClockText(), tel.lastExitVeloMph, tel.lastProjectedDistFt);
+  }
+
+  private updateKidGameLoop(dt: number) {
+    if (this.kidPaused) return;
+    const { pitcher, batter, leftField, centerField, rightField } = this.actors.players;
+    this.physics.setWeather(this.weather, this.elapsed);
+
+    if (this.kidSwingTimer > 0 && batter.batPivot) {
+      this.kidSwingTimer += dt;
+      const st = Math.min(1, this.kidSwingTimer / 0.14);
+      batter.batPivot.rotation.y = THREE.MathUtils.lerp(0.35, -2.38, st);
+    }
+
+    if (this.kidGame.phase === 'ready' || this.kidGame.phase === 'finished') {
+      this.actors.baseball.position.set(0.8, 5.4, -59);
+      this.kidSwingTimer = 0;
+      if (batter.batPivot) batter.batPivot.rotation.y = THREE.MathUtils.damp(batter.batPivot.rotation.y, 0.3, 6, dt);
+      pitcher.rightArm.rotation.x = THREE.MathUtils.damp(pitcher.rightArm.rotation.x, 0, 5, dt);
+      pitcher.leftLeg.rotation.x = THREE.MathUtils.damp(pitcher.leftLeg.rotation.x, 0, 5, dt);
+    } else if (this.kidGame.phase === 'pitching') {
+      this.kidPitchElapsed += dt;
+      const p = this.kidPitchElapsed / this.kidPitchDuration;
+      this.kidGame.timingProgress = Math.min(1.18, p);
+
+      // Visual pitcher windup early in pitch
+      if (p < 0.22) {
+        const w = p / 0.22;
+        pitcher.leftLeg.rotation.x = Math.sin(w * Math.PI) * -0.95;
+        pitcher.rightArm.rotation.x = Math.sin(w * Math.PI) * -1.8;
+      } else {
+        pitcher.leftLeg.rotation.x = THREE.MathUtils.damp(pitcher.leftLeg.rotation.x, 0, 8, dt);
+        pitcher.rightArm.rotation.x = THREE.MathUtils.damp(pitcher.rightArm.rotation.x, 0.7, 8, dt);
+      }
+
+      // Pitch flight: aimed line plus late break that finishes exactly at the plate crossing point
+      const pt = this.atBatPitch;
+      const t = THREE.MathUtils.clamp(p, 0, 1.15);
+      if (pt) {
+        const bx = -pt.breakX;
+        const sx = 0.8;
+        const sy = 5.9;
+        const sz = -56.5;
+        const tt = Math.min(1, t);
+        const ex = pt.x - bx;
+        const ey = pt.y - pt.breakY;
+        let x = sx + (ex - sx) * tt + bx * tt * tt;
+        let y = sy + (ey - sy) * tt + pt.breakY * tt * tt + Math.sin(tt * Math.PI) * 0.9 * (92 / pt.mph);
+        const z = Math.min(4.6, THREE.MathUtils.lerp(sz, 0, t));
+        if (t > 1) {
+          const k = t - 1;
+          x += (pt.x - sx) * k * 0.2;
+          y -= k * 3;
+        }
+        this.actors.baseball.position.set(x, Math.max(0.5, y), z);
+        const info = this.kidGame.pitchInfo;
+        if (info) {
+          info.progress = t;
+          const revealAt =
+            this.kidGame.mode === 'duel' || this.kidGame.difficulty === 'easy'
+              ? 0
+              : (this.kidGame.difficulty === 'allstar' ? 0.32 : 0.5) - this.perks.eye * 0.07;
+          info.revealed = t >= revealAt;
+        }
+        // In Pitcher's Duel the AI hitter swings on his own timing
+        if (this.kidGame.mode === 'duel' && !this.duelSwingDone && this.duelAiSwing?.swing && this.duelAiSwing.input) {
+          if (t >= 0.97 + this.duelAiSwing.input.timingErr) {
+            this.duelSwingDone = true;
+            this.kidSwung = true;
+            this.kidSwingTimer = 0.001;
+            this.rigs?.play('batter', 'swing', 0.1);
+            this.resolveContact(pt, evaluateSwing(pt, this.duelAiSwing.input), false);
+          }
+        }
+      }
+
+      if (this.kidGame.phase === 'pitching' && p >= 1.16) {
+        this.audio.playMittPop();
+        this.finishTakenPitch();
+      } else if (this.elapsed - this.lastKidEmit > 0.03) {
+        this.lastKidEmit = this.elapsed;
+        this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+      }
+    } else if (this.kidGame.phase === 'result') {
+      this.physics.step(dt);
+      if (this.physics.active) {
+        this.actors.baseball.position.copy(this.physics.pos);
+        if (this.activeRecord.length > 0 && this.activeRecord.length < 180) {
+          this.activeRecord.push(this.physics.pos.clone());
+        }
+        if (this.physics.hitWall) {
+          this.audio.playWallThud();
+          this.physics.hitWall = false;
+        }
+        this.kidGame.lastDistanceFt = Math.round(this.physics.lastDistanceFt);
+        const bx = this.physics.pos.x;
+        const bz = this.physics.pos.z;
+        const chaser = bx < -45 ? leftField : bx > 45 ? rightField : centerField;
+        chaser.group.position.x = THREE.MathUtils.damp(chaser.group.position.x, THREE.MathUtils.clamp(bx, -210, 210), 2.5, dt);
+        chaser.group.position.z = THREE.MathUtils.damp(chaser.group.position.z, THREE.MathUtils.clamp(bz, -370, -140), 2.5, dt);
+
+        // Check Derby bonus target ring hits when ball lands in the outfield!
+        if ((this.kidGame.mode === 'derby' || this.kidGame.mode === 'practice') && !this.kidBonusAwarded && this.physics.bounceCount >= 1) {
+          const targets: [number, number][] = [[-125, -270], [0, -320], [125, -270]];
+          for (const [tx, tz] of targets) {
+            if (Math.hypot(bx - tx, bz - tz) <= 32) {
+              this.kidBonusAwarded = true;
+              this.kidGame.hitTargetBonus = true;
+              if (this.kidGame.mode === 'derby') {
+                this.kidGame.score += 150;
+                this.kidGame.lastPoints += 150;
+              }
+              this.kidGame.lastBanner = 'BONUS TARGET HIT! +150 pts!';
+              this.audio.playChime();
+              this.spawnConfetti(new THREE.Vector3(tx, 3, tz));
+              this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+              break;
+            }
+          }
+        }
+
+        // Dynamic Follow-Ball Camera using selected smooth style!
+        if (this.followBallCamera && this.physics.pos.z < -20) {
+          this.applySmoothFollowCamera(this.physics.pos, dt);
+        }
+      }
+
+      this.kidResultTimer -= dt;
+      if (this.kidResultTimer <= 0) {
+        if (this.activeRecord.length >= 10) {
+          this.lastReplayPath = [...this.activeRecord];
+          this.activeRecord = [];
+        }
+        Object.values(this.actors.players).forEach((pl) => {
+          pl.group.position.x = pl.homePos.x;
+          pl.group.position.z = pl.homePos.z;
+        });
+        if (this.kidGame.mode === 'derby' && this.kidGame.pitchesLeft <= 0) {
+          this.kidGame.phase = 'finished';
+          this.kidGame.lastBanner = `Final Score: ${this.kidGame.score} pts · ${this.kidGame.homeRuns} Home Runs!`;
+          this.callbacks.onRoundFinished?.({
+            mode: this.kidGame.mode,
+            difficulty: this.kidGame.difficulty,
+            score: this.kidGame.score,
+            homeRuns: this.kidGame.homeRuns,
+            hits: this.kidGame.hits,
+          });
+          this.callbacks.onCommentary?.(
+            `Derby complete! ${this.kidGame.score} points and ${this.kidGame.homeRuns} home runs.`,
+            'pbp',
+            true,
+          );
+        } else {
+          this.kidGame.phase = 'ready';
+          this.kidGame.lastBanner =
+            this.kidGame.mode === 'match'
+              ? `Bot ${this.kidGame.inning} · ${this.kidGame.outs} out${this.kidGame.outs === 1 ? '' : 's'} · Batter Up!`
+              : 'Ready for the next pitch!';
+        }
+        this.returnCameraToPlate();
+        this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
+      }
+    }
+
+    const bp = this.actors.baseball.position;
+    this.field.ballShadow.position.set(bp.x, 0.16, bp.z);
+    const altScale = 0.75 + Math.min(bp.y * 0.045, 3.2);
+    this.field.ballShadow.scale.setScalar(altScale);
+    (this.field.ballShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.75 - bp.y * 0.008, 0.14, 0.75);
+
+    this.trailHistory.pop();
+    this.trailHistory.unshift(bp.clone());
+    const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < this.trailHistory.length; i++) {
+      attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);
+    }
+    attr.needsUpdate = true;
+  }
+
+  private updateBaseballGame(dt: number) {
+    if (this.kidGame.active) {
+      this.updateKidGameLoop(dt);
+      return;
+    }
+    const spd = dt * this.playSpeed;
+    if (spd <= 0) return;
+
+    this.physics.setWeather(this.weather, this.elapsed);
+    this.gameState.windMph = Math.round(Math.hypot(this.physics.wind.x, this.physics.wind.z) * 0.6818);
+
+    this.phaseTime += spd;
+    const { pitcher, batter, catcher, runner1, leftField, centerField, rightField, shortstop } = this.actors.players;
+
+    // Reset players gently back to home position
+    if (this.playPhase === 'idle') {
+      Object.values(this.actors.players).forEach((p) => {
+        p.group.position.x = THREE.MathUtils.damp(p.group.position.x, p.homePos.x, 3, spd);
+        p.group.position.z = THREE.MathUtils.damp(p.group.position.z, p.homePos.z, 3, spd);
+        p.leftLeg.rotation.x = THREE.MathUtils.damp(p.leftLeg.rotation.x, 0, 5, spd);
+        p.rightLeg.rotation.x = THREE.MathUtils.damp(p.rightLeg.rotation.x, 0, 5, spd);
+        p.rightArm.rotation.x = THREE.MathUtils.damp(p.rightArm.rotation.x, 0, 5, spd);
+      });
+      if (batter.batPivot) {
+        batter.batPivot.rotation.y = THREE.MathUtils.damp(batter.batPivot.rotation.y, 0, 6, spd);
+      }
+      this.actors.baseball.position.set(0.8, 5.4, -59);
+      if (this.phaseTime > 1.35 || this.forceNextHit) {
+        this.playPhase = 'windup';
+        this.phaseTime = 0;
+      }
+    } else if (this.playPhase === 'windup') {
+      const k = Math.min(1, this.phaseTime / 0.8);
+      pitcher.leftLeg.rotation.x = Math.sin(k * Math.PI) * -1.15;
+      pitcher.rightArm.rotation.x = Math.sin(k * Math.PI * 0.9) * -2.3;
+      if (batter.batPivot) batter.batPivot.rotation.y = Math.sin(k * Math.PI) * 0.35;
+
+      if (this.phaseTime >= 0.8) {
+        this.playPhase = 'pitch';
+        this.phaseTime = 0;
+        this.gameState.pitchCount += 1;
+
+        if (this.forceNextHit) {
+          this.currentOutcome = this.forceNextHit;
+          this.forceNextHit = null;
+        } else {
+          const r = Math.random();
+          if (r < 0.24) this.currentOutcome = 'ball';
+          else if (r < 0.50) this.currentOutcome = 'strike';
+          else if (r < 0.66) this.currentOutcome = 'foul';
+          else if (r < 0.85) this.currentOutcome = 'single';
+          else if (r < 0.94) this.currentOutcome = 'double';
+          else this.currentOutcome = 'homerun';
+        }
+        this.physics.launchPitch(this.currentOutcome !== 'ball');
+      }
+    } else if (this.playPhase === 'pitch') {
+      pitcher.rightArm.rotation.x = THREE.MathUtils.damp(pitcher.rightArm.rotation.x, 0.85, 8, spd);
+      pitcher.leftLeg.rotation.x = THREE.MathUtils.damp(pitcher.leftLeg.rotation.x, 0, 8, spd);
+
+      this.physics.step(spd);
+      this.actors.baseball.position.copy(this.physics.pos);
+
+      // Batter swings dynamically as the pitch nears the plate
+      if (this.physics.pos.z > -18 && batter.batPivot && this.currentOutcome !== 'ball') {
+        const sw = THREE.MathUtils.clamp((this.physics.pos.z + 18) / 18, 0, 1);
+        batter.batPivot.rotation.y = THREE.MathUtils.lerp(0.35, -2.25, sw);
+      }
+
+      if (!this.physics.active || this.physics.pos.z >= 1.2) {
+        if (this.currentOutcome === 'ball') {
+          this.audio.playMittPop();
+          this.gameState.balls += 1;
+          this.gameState.lastCall = 'Ball outside — slider breaks off the plate';
+          if (this.gameState.balls >= 4) {
+            this.gameState.balls = 0;
+            this.gameState.strikes = 0;
+            this.gameState.lastCall = 'Walk issued! Runner takes first base.';
+          }
+          this.playPhase = 'return';
+        } else if (this.currentOutcome === 'strike') {
+          this.audio.playMittPop();
+          this.gameState.strikes += 1;
+          this.gameState.lastCall = 'Called Strike — 95 mph heater on the corner!';
+          catcher.leftArm.rotation.x = -0.8;
+          if (this.gameState.strikes >= 3) {
+            this.audio.playUmpireCall('out');
+            this.gameState.strikes = 0;
+            this.gameState.balls = 0;
+            this.gameState.outs += 1;
+            this.gameState.lastCall = 'STRIKE THREE! Punchout at Victory Field!';
+            this.callbacks.onCommentary?.('Strike three! Punchout at Victory Field!', 'pbp');
+            this.cheerTimer = 2.0;
+            if (this.gameState.outs >= 3) {
+              this.gameState.outs = 0;
+              if (!this.gameState.isTop) this.gameState.inning = (this.gameState.inning % 9) + 1;
+              this.gameState.isTop = !this.gameState.isTop;
+            }
+          }
+          this.playPhase = 'return';
+        } else {
+          // Real aerodynamic batted ball launch!
+          if (this.currentOutcome === 'foul') this.audio.playFoulPing();
+          else this.audio.playBatCrack(this.currentOutcome === 'homerun' ? 1.0 : this.currentOutcome === 'double' ? 0.85 : 0.65);
+          this.physics.launchBattedBall(this.currentOutcome);
+          const tel = this.physics.getTelemetry();
+          this.activeRecord = this.currentOutcome !== 'foul' ? [this.physics.pos.clone()] : [];
+          this.gameState.exitVeloMph = tel.lastExitVeloMph;
+          this.gameState.launchDeg = tel.lastLaunchDeg;
+          this.gameState.distanceFt = 0;
+
+          if (this.currentOutcome === 'homerun') {
+            this.lastReplayLabel = `HOME RUN · ${tel.lastExitVeloMph.toFixed(0)} mph`;
+            this.gameState.homeScore += 1;
+            this.gameState.balls = 0;
+            this.gameState.strikes = 0;
+            this.gameState.bases = [false, false, false];
+            this.gameState.lastCall = `CRUSHED! ${tel.lastExitVeloMph.toFixed(1)} mph exit velo off the bat!`;
+            this.gameState.crowdMood = 'ROARING!';
+            this.cheerTimer = 5.2;
+            this.rowdieCelebrateTimer = 5.2;
+            this.spawnConfetti(new THREE.Vector3(0, 2, -20));
+            this.audio.playCheer(1.0);
+            this.callbacks.onCommentary?.(`Way back to the berm — home run at Victory Field!`, 'pbp', true);
+          } else if (this.currentOutcome === 'double') {
+            this.lastReplayLabel = `DOUBLE · ${tel.lastExitVeloMph.toFixed(0)} mph`;
+            this.gameState.bases = [false, true, true];
+            this.gameState.lastCall = `RIPPED DOUBLE! ${tel.lastExitVeloMph.toFixed(1)} mph toward the gap!`;
+            this.cheerTimer = 3.2;
+            this.audio.playCheer(0.75);
+            this.callbacks.onCommentary?.(`Line drive into the alley for a double!`, 'pbp');
+          } else if (this.currentOutcome === 'single') {
+            this.lastReplayLabel = `BASE HIT · ${tel.lastExitVeloMph.toFixed(0)} mph`;
+            this.gameState.bases = [true, true, false];
+            this.gameState.lastCall = `Line drive base hit (${tel.lastExitVeloMph.toFixed(0)} mph)!`;
+            this.cheerTimer = 2.0;
+            this.audio.playCheer(0.5);
+          } else {
+            if (this.gameState.strikes < 2) this.gameState.strikes += 1;
+            this.gameState.lastCall = `Foul ball back into the seats (${tel.lastLaunchDeg.toFixed(0)}° launch)!`;
+          }
+          this.playPhase = 'batted';
+          this.runnerT = 0;
+        }
+        this.phaseTime = 0;
+        this.updateScoreboardTexture();
+        this.callbacks.onGameUpdate({ ...this.gameState });
+      }
+    } else if (this.playPhase === 'batted') {
+      this.physics.step(spd);
+      this.actors.baseball.position.copy(this.physics.pos);
+      if (this.activeRecord.length > 0 && this.activeRecord.length < 180) {
+        this.activeRecord.push(this.physics.pos.clone());
+      }
+      this.gameState.distanceFt = Math.round(this.physics.lastDistanceFt);
+
+      // Announce real physics wall ricochet!
+      if (this.physics.hitWall && this.currentOutcome !== 'homerun') {
+        this.audio.playWallThud();
+        this.gameState.lastCall = `OFF THE GREEN WALL! (${this.gameState.distanceFt} ft)`;
+        this.physics.hitWall = false;
+        this.updateScoreboardTexture();
+        this.callbacks.onGameUpdate({ ...this.gameState });
+      }
+
+      // Fielders chase the live physical ball position!
+      if (this.currentOutcome !== 'foul') {
+        const bx = this.physics.pos.x;
+        const bz = this.physics.pos.z;
+        const chaser = bx < -45 ? leftField : bx > 45 ? rightField : centerField;
+        chaser.group.position.x = THREE.MathUtils.damp(chaser.group.position.x, THREE.MathUtils.clamp(bx, -210, 210), 2.5, spd);
+        chaser.group.position.z = THREE.MathUtils.damp(chaser.group.position.z, THREE.MathUtils.clamp(bz, -370, -140), 2.5, spd);
+        shortstop.group.position.x = THREE.MathUtils.damp(shortstop.group.position.x, -12, 2.0, spd);
+
+        this.runnerT = Math.min(1, this.runnerT + spd * 0.44);
+        runner1.group.position.x = THREE.MathUtils.lerp(63.64, 0, this.runnerT);
+        runner1.group.position.z = THREE.MathUtils.lerp(-63.64, -127.28, this.runnerT);
+        runner1.leftLeg.rotation.x = Math.sin(this.elapsed * 16) * 0.72;
+        runner1.rightLeg.rotation.x = -Math.sin(this.elapsed * 16) * 0.72;
+      }
+
+      // Broadcast / Home Run Trajectory Camera Mode (respects user Follow Style!)
+      const shouldTrack =
+        this.followStyle !== 'off' &&
+        (this.followBallMode || this.currentOutcome === 'homerun' || this.currentOutcome === 'double');
+      if (shouldTrack && this.physics.pos.z < -8 && !this.replayActive) {
+        this.specBallCamActive = true;
+        this.camTransitioning = false;
+        this.applySmoothFollowCamera(this.physics.pos, dt);
+      }
+
+      if (!this.physics.active || this.phaseTime > 4.8) {
+        if (this.activeRecord.length >= 10) {
+          this.lastReplayPath = [...this.activeRecord];
+          this.activeRecord = [];
+        }
+        this.playPhase = 'return';
+        this.phaseTime = 0;
+        if (this.specBallCamActive) {
+          this.specBallCamActive = false;
+          this.setCameraPreset(this.activePreset);
+        }
+        this.updateScoreboardTexture();
+        this.callbacks.onGameUpdate({ ...this.gameState });
+      }
+    } else if (this.playPhase === 'return') {
+      if (this.phaseTime > 1.25) {
+        this.playPhase = 'idle';
+        this.phaseTime = 0;
+      }
+    }
+
+    // Grounded contact shadow tracks exact ball altitude for hyper-real 3D depth!
+    const bp = this.actors.baseball.position;
+    this.field.ballShadow.position.set(bp.x, 0.16, bp.z);
+    const altScale = 0.75 + Math.min(bp.y * 0.045, 3.2);
+    this.field.ballShadow.scale.setScalar(altScale);
+    (this.field.ballShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.75 - bp.y * 0.008, 0.14, 0.75);
+
+    // Update baseball motion trail
+    this.trailHistory.pop();
+    this.trailHistory.unshift(bp.clone());
+    const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < this.trailHistory.length; i++) {
+      attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);
+    }
+    attr.needsUpdate = true;
+  }
+
+  private updateRowdieAndCrowd(dt: number) {
+    const r = this.actors.rowdie;
+    if (this.rowdieCelebrateTimer > 0) {
+      this.rowdieCelebrateTimer = Math.max(0, this.rowdieCelebrateTimer - dt);
+      r.group.position.y = 9.6 + Math.abs(Math.sin(this.elapsed * 9.5)) * 2.8;
+      r.group.rotation.y += dt * 4.2;
+      r.leftArm.rotation.z = -2.3 + Math.sin(this.elapsed * 18) * 0.45;
+      r.rightArm.rotation.z = 2.3 - Math.sin(this.elapsed * 18) * 0.45;
+    } else {
+      // Rowdie paces cheerfully along the 3rd-base dugout roof facing field/crowd!
+      const patrol = Math.sin(this.elapsed * 0.45) * 18;
+      r.group.position.set(
+        -78.97 + patrol * 0.707,
+        9.6 + Math.abs(Math.sin(this.elapsed * 3.8)) * 0.55,
+        -31.03 + patrol * 0.707,
+      );
+      r.group.rotation.y = Math.PI * 0.25 + Math.sin(this.elapsed * 1.1) * 0.4;
+      r.leftArm.rotation.z = -0.5 + Math.sin(this.elapsed * 4.2) * 0.7;
+      r.rightArm.rotation.z = 0.8 + Math.cos(this.elapsed * 3.6) * 0.4;
+    }
+    r.head.rotation.y = Math.sin(this.elapsed * 2.2) * 0.25;
+
+    // Crowd Wave + Cheering Bounce
+    const crowd = this.actors.crowd;
+    if (this.waveProgress >= 0) {
+      this.waveProgress += dt * 0.28;
+      if (this.waveProgress > 1.35) {
+        this.waveProgress = -1;
+        this.gameState.crowdMood = 'Energized';
+      }
+    }
+    if (this.cheerTimer > 0) {
+      this.cheerTimer = Math.max(0, this.cheerTimer - dt);
+    }
+
+    const doCrowdUpdate = !this.isSoftwareGl || Math.floor(this.elapsed * 6) !== Math.floor((this.elapsed - dt) * 6);
+    if (doCrowdUpdate) {
+      const waveAngle = -Math.PI * 0.65 + this.waveProgress * Math.PI * 1.3;
+      const slots = crowd.slots;
+      const count = slots.length;
+      const isCheering = this.cheerTimer > 0;
+      for (let i = 0; i < count; i++) {
+        const slot = slots[i];
+        const phase = crowd.phases[i];
+        let hop = Math.sin(this.elapsed * 2.1 + phase) * 0.08;
+        if (isCheering) {
+          hop += Math.abs(Math.sin(this.elapsed * 8.0 + phase * 3)) * 1.3;
+        }
+        if (this.waveProgress >= 0) {
+          const dist = Math.abs(slot.angle - waveAngle);
+          if (dist < 0.28) {
+            hop += (1 - dist / 0.28) * 3.0;
+          }
+        }
+        if (this.crowdFillRank[i] > this.targetAttendancePct) {
+          _dummy.position.set(0, -100, 0);
+          _dummy.scale.set(0.0001, 0.0001, 0.0001);
+          _dummy.updateMatrix();
+          crowd.bodies.setMatrixAt(i, _dummy.matrix);
+          crowd.heads.setMatrixAt(i, _dummy.matrix);
+          continue;
+        }
+        const sc = 0.9 + ((i * 37) % 10) * 0.022;
+        _dummy.position.set(slot.x, slot.y + 1.15 * sc + hop, slot.z);
+        _dummy.rotation.set(0, slot.rotY, 0);
+        _dummy.scale.set(sc, sc, sc);
+        _dummy.updateMatrix();
+        crowd.bodies.setMatrixAt(i, _dummy.matrix);
+
+        _dummy.position.set(slot.x, slot.y + 2.65 * sc + hop, slot.z);
+        _dummy.scale.setScalar(sc);
+        _dummy.updateMatrix();
+        crowd.heads.setMatrixAt(i, _dummy.matrix);
+      }
+      crowd.bodies.instanceMatrix.needsUpdate = true;
+      crowd.heads.instanceMatrix.needsUpdate = true;
+      const fanDt = Math.min(0.5, this.elapsed - this.lastFanUpdate);
+      this.lastFanUpdate = this.elapsed;
+      this.fans.update({
+        elapsed: this.elapsed,
+        dt: fanDt,
+        cheer: this.cheerTimer,
+        wave: this.waveProgress,
+        ballInPlay: this.physics.active && !this.physics.isPitch,
+        ball: this.actors.baseball.position,
+        fill: this.targetAttendancePct,
+        fillRank: this.crowdFillRank,
+        umbrellas: this.weather === 'rain' || this.weather === 'storm',
+      });
+    }
+
+    // Confetti burst update
+    if (this.confettiActive) {
+      let alive = 0;
+      for (let i = 0; i < this.confettiParticles.length; i++) {
+        const p = this.confettiParticles[i];
+        if (p.life > 0) {
+          p.life -= dt;
+          p.vy -= 26 * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.z += p.vz * dt;
+          p.rx += 5 * dt;
+          p.ry += 4 * dt;
+          if (p.y < 0.5) p.y = 0.5;
+          _dummy.position.set(p.x, p.y, p.z);
+          _dummy.rotation.set(p.rx, p.ry, 0);
+          _dummy.scale.setScalar(Math.min(1, p.life));
+          _dummy.updateMatrix();
+          this.actors.confetti.setMatrixAt(i, _dummy.matrix);
+          alive++;
+        } else {
+          _dummy.position.set(0, -100, 0);
+          _dummy.scale.setScalar(0.001);
+          _dummy.updateMatrix();
+          this.actors.confetti.setMatrixAt(i, _dummy.matrix);
+        }
+      }
+      this.actors.confetti.instanceMatrix.needsUpdate = true;
+      if (alive === 0) this.confettiActive = false;
+    }
+  }
+
+  private updateWeatherAndCity(dt: number) {
+    // Subtle flowing White River water normal ripples
+    this.skyline.waterNormalMap.offset.x += dt * 0.035;
+    this.skyline.waterNormalMap.offset.y += dt * 0.085;
+
+    // Wind flutter on CF flags driven directly by live wind physics!
+    const liveWind = Math.hypot(this.physics.wind.x, this.physics.wind.z);
+    const windSpeed = 2.5 + liveWind * 0.32;
+    this.field.flags.forEach((flag, idx) => {
+      const pos = flag.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const wave = Math.sin(this.elapsed * windSpeed + x * 0.42 + idx) * (x * (0.05 + liveWind * 0.004));
+        pos.setZ(i, wave);
+      }
+      pos.needsUpdate = true;
+    });
+
+    // Drift sky clouds
+    const cloudDrift = this.weather === 'storm' ? 28 : 11;
+    this.clouds.forEach((cg) => {
+      cg.position.x += cloudDrift * dt;
+      if (cg.position.x > 1650) cg.position.x = -1650;
+    });
+
+    // Animate Rain streaks
+    if (this.rainLines.visible) {
+      const fall = this.weather === 'storm' ? 280 : 195;
+      const windX = this.weather === 'storm' ? -45 : -14;
+      for (let i = 0; i < this.rainPositions.length; i += 6) {
+        this.rainPositions[i] += windX * dt;
+        this.rainPositions[i + 1] -= fall * dt;
+        if (this.rainPositions[i + 1] < 0) {
+          this.rainPositions[i + 1] = 270;
+          this.rainPositions[i] = (Math.random() - 0.5) * 900;
+        }
+        this.rainPositions[i + 3] = this.rainPositions[i] - (this.weather === 'storm' ? 2.4 : 0.9);
+        this.rainPositions[i + 4] = this.rainPositions[i + 1] - 11;
+        this.rainPositions[i + 5] = this.rainPositions[i + 2];
+      }
+      (this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Lightning in Storm mode
+    if (this.weather === 'storm') {
+      this.lightningTimer -= dt;
+      if (this.lightningTimer <= 0) {
+        this.lightningFlash = 1.0;
+        this.lightningTimer = 4.5 + Math.random() * 6.5;
+        this.audio.playThunder();
+      }
+      if (this.lightningFlash > 0) {
+        this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.8);
+        this.applyEnvironmentState();
+      }
+    }
+
+    // Animate Snowflakes
+    if (this.snowPoints.visible) {
+      for (let i = 0; i < this.snowPositions.length; i += 3) {
+        this.snowPositions[i] += Math.sin(this.elapsed * 1.4 + i) * 6 * dt;
+        this.snowPositions[i + 1] -= 22 * dt;
+        if (this.snowPositions[i + 1] < 0) this.snowPositions[i + 1] = 260;
+      }
+      (this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    }
+
+    // Moving cars on Maryland St, Washington St, & West St — slowed by rush hour, construction, fog/snow/rain!
+    const trafficSpeedScale =
+      THREE.MathUtils.clamp(1.25 - this.trafficLevel * 0.95, 0.18, 1.0) *
+      (this.weather === 'snow' ? 0.58 : this.weather === 'fog' ? 0.7 : this.weather === 'storm' ? 0.62 : 1.0);
+    this.skyline.cars.forEach((c) => {
+      c.pos += c.speed * trafficSpeedScale * dt;
+      if (c.pos > c.max) c.pos = c.min;
+      if (c.pos < c.min) c.pos = c.max;
+      if (c.axis === 'x') c.mesh.position.x = c.pos;
+      else c.mesh.position.z = c.pos;
+    });
+
+    // Pulse red brake lights brighter when traffic backs up so bottlenecks visually pop
+    if (this.trafficLevel >= 0.56) {
+      const pulse = this.reducedMotion ? 1.0 : 0.72 + Math.sin(this.elapsed * 5.2) * 0.28;
+      this.skyline.taillightMat.color.setRGB(pulse, 0.08 * pulse, 0.08 * pulse);
+    } else {
+      this.skyline.taillightMat.color.setHex(0xc81e1e);
+    }
+
+    // Animate circling / queuing cars inside SW & SE surface parking lots
+    const lotSlowdown = THREE.MathUtils.clamp(1.15 - this.trafficLevel * 0.65, 0.35, 1.0);
+    const motionAmp = this.reducedMotion ? 0.2 : 1.0;
+    this.skyline.parkingCars.forEach((pc) => {
+      const t = this.elapsed * pc.speed * lotSlowdown * motionAmp + pc.phase;
+      const ox = Math.cos(t) * 44;
+      const oz = Math.sin(t) * 26;
+      pc.mesh.position.x = pc.baseX + ox;
+      pc.mesh.position.z = pc.baseZ + oz;
+      pc.mesh.rotation.y = Math.atan2(-Math.cos(t) * 26, -Math.sin(t) * 44);
+    });
+
+    // Flash amber warning beacons on active W. Maryland St construction bottleneck
+    if (this.constructionActive && this.skyline.constructionZone.visible) {
+      const flash = this.reducedMotion ? 1.0 : Math.sin(this.elapsed * 6.5) > 0 ? 1.0 : 0.22;
+      this.skyline.constructionZone.children.forEach((child) => {
+        if (child instanceof THREE.Mesh && child.position.y > 7) {
+          const bm = child.material as THREE.MeshBasicMaterial;
+          bm.color.setRGB(flash, 0.65 * flash, 0.05 * flash);
+        }
+      });
+    }
+
+    // Subtle aviation red beacons blinking atop Indy skyscrapers
+    const blink = Math.sin(this.elapsed * 2.5) > 0.2 ? 1 : 0.25;
+    this.skyline.beaconMaterials.forEach((bm) => {
+      _color.setRGB(blink, 0.08 * blink, 0.08 * blink);
+      bm.color.copy(_color);
+    });
+
+    // Ribbon fascia board scroll texture
+    if (this.stadium.ribbonMeshes.length > 0) {
+      const m = this.stadium.ribbonMeshes[0].material as THREE.MeshStandardMaterial;
+      if (m.map) m.map.offset.x = (this.elapsed * 0.04) % 1;
+    }
+
+    // Float & spin visible 3D concourse ops indicators + gentle queue bob for standing fans
+    this.venues.standIndicators.forEach((ind, i) => {
+      if (ind.group.visible) {
+        ind.group.position.y = 18.8 + Math.sin(this.elapsed * 3.2 + i) * 0.85;
+        ind.group.children[0].rotation.y = this.elapsed * 2.1 + i;
+      }
+      if (!this.reducedMotion) {
+        ind.queueFans.forEach((fg, q) => {
+          if (!fg.visible) return;
+          fg.position.y = Math.abs(Math.sin(this.elapsed * 2.6 + i * 1.1 + q * 0.7)) * 0.22;
+        });
+      }
+    });
+
+    // Refresh scoreboard clock occasionally
+    if (this.elapsed - this.lastScoreboardPush > 15) {
+      this.lastScoreboardPush = this.elapsed;
+      this.updateScoreboardTexture();
+    }
+  }
+
+  private updateCamera(dt: number) {
+    // Track Rowdie smoothly when Rowdie preset is active
+    if (this.activePreset === 'rowdie' && !this.camTransitioning) {
+      const rp = this.actors.rowdie.group.position;
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, rp.x, 4, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, rp.y + 4.5, 4, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, rp.z, 4, dt);
+    }
+
+    if (this.camTransitioning) {
+      const lam = 3.8;
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, this.camGoalPos.x, lam, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, this.camGoalPos.y, lam, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, this.camGoalPos.z, lam, dt);
+
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, this.camGoalTarget.x, lam, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, this.camGoalTarget.y, lam, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, this.camGoalTarget.z, lam, dt);
+
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, this.camGoalFov, lam, dt);
+      this.camera.updateProjectionMatrix();
+
+      if (
+        this.camera.position.distanceToSquared(this.camGoalPos) < 0.25 &&
+        this.controls.target.distanceToSquared(this.camGoalTarget) < 0.25
+      ) {
+        this.camTransitioning = false;
+      }
+    }
+
+    // Keyboard WASD / Arrow smooth pan
+    if (this.keysPressed.size > 0) {
+      let forward = 0;
+      let right = 0;
+      if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) forward += 1;
+      if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) forward -= 1;
+      if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) right += 1;
+      if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) right -= 1;
+      if (forward !== 0 || right !== 0) {
+        this.camTransitioning = false;
+        this.camera.getWorldDirection(_vec3);
+        _vec3.y = 0;
+        _vec3.normalize();
+        _vec3b.crossVectors(_vec3, THREE.Object3D.DEFAULT_UP).normalize();
+        const moveSpd = 120 * dt;
+        this.camera.position.addScaledVector(_vec3, forward * moveSpd).addScaledVector(_vec3b, right * moveSpd);
+        this.controls.target.addScaledVector(_vec3, forward * moveSpd).addScaledVector(_vec3b, right * moveSpd);
+      }
+    }
+
+    this.controls.update();
+  }
+
+  private afterDraw(cb: () => void) {
+    if (this.disposed || this.contextLost) return;
+    const gl = this.renderer.getContext() as WebGL2RenderingContext | null;
+    if (!gl || gl.isContextLost() || typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 120);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) {
+      this.frameId = window.setTimeout(cb, 120);
+      return;
+    }
+    gl.flush();
+    const poll = () => {
+      if (this.disposed || this.contextLost || gl.isContextLost()) {
+        try {
+          gl.deleteSync(sync);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick = () => {
+    if (this.disposed || this.contextLost) return;
+    const gl = this.renderer.getContext();
+    if (!gl || gl.isContextLost()) {
+      this.contextLost = true;
+      this.callbacks.onContextLost?.();
+      return;
+    }
+    const rawDelta = this.clock.getDelta();
+    const dt = Math.min(rawDelta, 0.08);
+    this.elapsed += dt;
+
+    if (this.replayActive && this.lastReplayPath.length >= 2) {
+      this.replayElapsed += dt;
+      const frac = Math.min(1, this.replayElapsed / this.replayDuration);
+      const idx = Math.min(
+        this.lastReplayPath.length - 1,
+        Math.floor(frac * (this.lastReplayPath.length - 1)),
+      );
+      const rp = this.lastReplayPath[idx];
+      this.actors.baseball.position.copy(rp);
+      this.field.ballShadow.position.set(rp.x, 0.16, rp.z);
+      const altScale = 0.75 + Math.min(rp.y * 0.045, 3.2);
+      this.field.ballShadow.scale.setScalar(altScale);
+      this.trailHistory.pop();
+      this.trailHistory.unshift(rp.clone());
+      const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < this.trailHistory.length; i++) {
+        attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);
+      }
+      attr.needsUpdate = true;
+
+      // Dramatic sweeping replay camera
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, rp.x, 5, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(4, rp.y * 0.75), 5, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, rp.z, 5, dt);
+      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, rp.x * 0.55 + 32, 3, dt);
+      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(18, rp.y * 0.5 + 14), 3, dt);
+      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, rp.z + 52, 3, dt);
+
+      if (frac >= 1) {
+        this.stopInstantReplay();
+      }
+    } else {
+      this.updateBaseballGame(dt);
+    }
+    const ump = this.actors.players.umpire;
+    if (ump) ump.group.visible = !(this.kidGame.active && this.kidGame.mode !== 'duel');
+    this.rigs?.update(dt);
+    this.updateRowdieAndCrowd(dt);
+    this.updateWeatherAndCity(dt);
+    this.updateCamera(dt);
+
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch {
+      this.contextLost = true;
+      this.callbacks.onContextLost?.();
+      return;
+    }
+
+    if (this.isSoftwareGl) {
+      this.afterDraw(this.tick);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
+  };
+
+  public dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.frameId);
+    window.clearTimeout(this.frameId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.controls.dispose();
+    this.audio.dispose();
+    this.rigs?.dispose();
+    this.fans?.dispose();
+    this.scene.environment?.dispose();
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+        obj.geometry?.dispose();
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => m?.dispose());
+      }
+    });
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

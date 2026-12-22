@@ -1,0 +1,1164 @@
+/**
+ * Studio-grade zero-dependency Web Audio stadium engine for Victory Field:
+ * - Procedural outdoor ballpark reverb (ConvolverNode slapback impulse response)
+ * - Multi-formant living crowd murmur with dual LFO ebb/flow + organic applause/woo micro-events (NO flat white noise)
+ * - 3 switchable full-arrangement ballpark music tracks (Organ, Walk-Up Funk, 7th Inning Waltz) with drawbar organ, bass & drums
+ * - Multi-layer sweet-spot bat crack, Doppler pitch whoosh, leather mitt pop, firework whistle/boom/crackle,
+ *   crowd gasps, broadcast scene-cut whooshes, storyline stingers, umpire chimes, rain/thunder, & traffic horns.
+ */
+
+export type MusicTrackId = 'organ' | 'funk' | 'stretch';
+
+export const MUSIC_TRACK_LABELS: Record<MusicTrackId, string> = {
+  organ: 'Ballpark Organ',
+  funk: 'Walk-Up Funk',
+  stretch: '7th Inning Waltz',
+};
+
+const MUSIC_TRACK_ORDER: MusicTrackId[] = ['organ', 'funk', 'stretch'];
+
+export class BallparkAudio {
+  private ctx: AudioContext | null = null;
+  private enabled = false;
+  private musicEnabled = false;
+  private musicTrack: MusicTrackId = 'organ';
+  private musicTimer: number | null = null;
+  private crowdEventTimer: number | null = null;
+  private musicStep = 0;
+  private crowdBaseLevel = 0.16;
+
+  private masterGain: GainNode | null = null;
+  private reverbBus: ConvolverNode | null = null;
+  private reverbSendGain: GainNode | null = null;
+  private crowdBus: GainNode | null = null;
+  private crowdSwelGain: GainNode | null = null;
+  private crowdFormantMid: BiquadFilterNode | null = null;
+  private crowdFormantHigh: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private pinkBuffer: AudioBuffer | null = null;
+  private murmurBuffer: AudioBuffer | null = null;
+  private lfoOscs: OscillatorNode[] = [];
+
+  public isEnabled() {
+    return this.enabled;
+  }
+
+  public isMusicEnabled() {
+    return this.musicEnabled;
+  }
+
+  public getMusicTrack(): MusicTrackId {
+    return this.musicTrack;
+  }
+
+  public setMusicTrack(track: MusicTrackId) {
+    this.musicTrack = track;
+    this.musicStep = 0;
+    if (this.enabled && this.musicEnabled) {
+      this.stopMusicLoop();
+      this.startMusicLoop();
+    }
+  }
+
+  public cycleMusicTrack(): MusicTrackId {
+    const idx = MUSIC_TRACK_ORDER.indexOf(this.musicTrack);
+    const next = MUSIC_TRACK_ORDER[(idx + 1) % MUSIC_TRACK_ORDER.length];
+    this.setMusicTrack(next);
+    return next;
+  }
+
+  public async setEnabled(on: boolean) {
+    this.enabled = on;
+    if (on && !this.ctx) {
+      this.init();
+    }
+    if (this.ctx && this.masterGain) {
+      if (on && this.ctx.state === 'suspended') {
+        try {
+          await this.ctx.resume();
+        } catch {
+          // ignore autoplay restriction
+        }
+      }
+      this.masterGain.gain.setTargetAtTime(on ? 0.44 : 0, this.ctx.currentTime, 0.14);
+    }
+    if (on) {
+      this.startCrowdLifeLoop();
+      if (this.musicEnabled) this.startMusicLoop();
+    } else {
+      this.stopMusicLoop();
+      this.stopCrowdLifeLoop();
+    }
+  }
+
+  public setMusicEnabled(on: boolean) {
+    this.musicEnabled = on;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(on ? 0.22 : 0, this.ctx.currentTime, 0.22);
+    }
+    if (this.enabled && on) this.startMusicLoop();
+    else this.stopMusicLoop();
+  }
+
+  private createStadiumImpulse(ctx: AudioContext): AudioBuffer {
+    const sr = ctx.sampleRate;
+    const duration = 1.25;
+    const length = Math.floor(sr * duration);
+    const impulse = ctx.createBuffer(2, length, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = impulse.getChannelData(ch);
+      for (let i = 0; i < length; i++) {
+        const t = i / sr;
+        // Fast open-air decay + subtle bowl slapback echo around 180ms and 340ms
+        const env = Math.pow(1 - t / duration, 2.7) * 0.55;
+        const slap1 = Math.exp(-Math.pow((t - 0.18) / 0.025, 2)) * 0.28;
+        const slap2 = Math.exp(-Math.pow((t - 0.36) / 0.035, 2)) * 0.14;
+        data[i] = (Math.random() * 2 - 1) * (env + slap1 + slap2);
+      }
+    }
+    return impulse;
+  }
+
+  private init() {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    this.ctx = ctx;
+
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = 0;
+
+    // Gentle soft-clip compressor so big cheers + fireworks + organ never distort
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 18;
+    comp.ratio.value = 4.2;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.16;
+    this.masterGain.connect(comp);
+    comp.connect(ctx.destination);
+
+    // Outdoor Stadium Slapback Reverb Bus
+    this.reverbBus = ctx.createConvolver();
+    this.reverbBus.buffer = this.createStadiumImpulse(ctx);
+    this.reverbSendGain = ctx.createGain();
+    this.reverbSendGain.gain.value = 0.34;
+    this.reverbSendGain.connect(this.reverbBus);
+    this.reverbBus.connect(this.masterGain);
+
+    this.musicGain = ctx.createGain();
+    this.musicGain.gain.value = this.musicEnabled ? 0.22 : 0;
+    this.musicGain.connect(this.masterGain);
+    this.musicGain.connect(this.reverbSendGain);
+
+    const sr = ctx.sampleRate;
+
+    // 1) Crisp white noise buffer (for claps, snare, crisp transient layers)
+    const whiteLen = sr * 1.6;
+    this.noiseBuffer = ctx.createBuffer(1, whiteLen, sr);
+    const wData = this.noiseBuffer.getChannelData(0);
+    for (let i = 0; i < whiteLen; i++) {
+      wData[i] = Math.random() * 2 - 1;
+    }
+
+    // 2) Paul Kellet true pink-noise buffer (much warmer than white noise for rain & wind)
+    const pinkLen = sr * 3.0;
+    this.pinkBuffer = ctx.createBuffer(1, pinkLen, sr);
+    const pData = this.pinkBuffer.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+    for (let i = 0; i < pinkLen; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      pData[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.065;
+      b6 = white * 0.115926;
+    }
+
+    // 3) Organic amplitude-modulated vocal-chatter murmur buffer (sounds like distant human crowd cadence!)
+    const murLen = sr * 4.5;
+    this.murmurBuffer = ctx.createBuffer(2, murLen, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const mData = this.murmurBuffer.getChannelData(ch);
+      let lp1 = 0;
+      let lp2 = 0;
+      let env = 0.5;
+      let phaseA = ch * 1.4;
+      let phaseB = ch * 2.1;
+      for (let i = 0; i < murLen; i++) {
+        phaseA += (2 * Math.PI * (2.6 + Math.sin(i / (sr * 1.1)) * 0.9)) / sr;
+        phaseB += (2 * Math.PI * (4.1 + Math.cos(i / (sr * 0.8)) * 1.2)) / sr;
+        // Syllable-rate stochastic chatter modulation so it NEVER sounds like flat hiss
+        const chatterMod = 0.42 + 0.34 * Math.sin(phaseA) + 0.24 * Math.sin(phaseB);
+        if (i % 180 === 0) env = 0.55 + Math.random() * 0.45;
+        const w = Math.random() * 2 - 1;
+        lp1 = 0.84 * lp1 + w * 0.16;
+        lp2 = 0.92 * lp2 + lp1 * 0.12;
+        mData[i] = (lp1 - lp2 * 0.55) * chatterMod * env * 2.3;
+      }
+    }
+
+    // Multi-formant living crowd bus (4 sculpted vowel/presence bands + slow independent LFO breath)
+    this.crowdBus = ctx.createGain();
+    this.crowdBus.gain.value = 0.0;
+    this.crowdSwelGain = ctx.createGain();
+    this.crowdSwelGain.gain.value = 1.0;
+
+    // Gentle low-cut so there's no muddy rumble
+    const crowdHP = ctx.createBiquadFilter();
+    crowdHP.type = 'highpass';
+    crowdHP.frequency.value = 165;
+
+    const crowdLP = ctx.createBiquadFilter();
+    crowdLP.type = 'lowpass';
+    crowdLP.frequency.value = 2850;
+
+    // Layer A: Warm chest/bowl hubbub (stereo murmur)
+    const srcA = ctx.createBufferSource();
+    srcA.buffer = this.murmurBuffer;
+    srcA.loop = true;
+    const fLow = ctx.createBiquadFilter();
+    fLow.type = 'bandpass';
+    fLow.frequency.value = 265;
+    fLow.Q.value = 1.35;
+    const gLow = ctx.createGain();
+    gLow.gain.value = 0.48;
+    srcA.connect(fLow).connect(gLow).connect(this.crowdSwelGain);
+    srcA.start();
+
+    // Layer B: Human throat/chatter vowel formant ("oh/ah") with slow LFO sway
+    const srcB = ctx.createBufferSource();
+    srcB.buffer = this.murmurBuffer;
+    srcB.loop = true;
+    srcB.playbackRate.value = 0.91;
+    const fMid = ctx.createBiquadFilter();
+    fMid.type = 'bandpass';
+    fMid.frequency.value = 640;
+    fMid.Q.value = 2.0;
+    this.crowdFormantMid = fMid;
+    const gMid = ctx.createGain();
+    gMid.gain.value = 0.36;
+    srcB.connect(fMid).connect(gMid).connect(this.crowdSwelGain);
+    srcB.start();
+
+    // Layer C: Upper vocal presence / excited voices ("ey/ah") with slow drift
+    const srcC = ctx.createBufferSource();
+    srcC.buffer = this.murmurBuffer;
+    srcC.loop = true;
+    srcC.playbackRate.value = 1.13;
+    const fHigh = ctx.createBiquadFilter();
+    fHigh.type = 'bandpass';
+    fHigh.frequency.value = 1260;
+    fHigh.Q.value = 2.3;
+    this.crowdFormantHigh = fHigh;
+    const gHigh = ctx.createGain();
+    gHigh.gain.value = 0.16;
+    srcC.connect(fHigh).connect(gHigh).connect(this.crowdSwelGain);
+    srcC.start();
+
+    // Slow prime-ratio LFOs keep the crowd feeling organically alive (never static!)
+    const lfo1 = ctx.createOscillator();
+    lfo1.frequency.value = 0.17;
+    const lfo1Amt = ctx.createGain();
+    lfo1Amt.gain.value = 135;
+    lfo1.connect(lfo1Amt).connect(fMid.frequency);
+    lfo1.start();
+
+    const lfo2 = ctx.createOscillator();
+    lfo2.frequency.value = 0.11;
+    const lfo2Amt = ctx.createGain();
+    lfo2Amt.gain.value = 210;
+    lfo2.connect(lfo2Amt).connect(fHigh.frequency);
+    lfo2.start();
+
+    const lfoBreath = ctx.createOscillator();
+    lfoBreath.frequency.value = 0.09;
+    const lfoBreathAmt = ctx.createGain();
+    lfoBreathAmt.gain.value = 0.18;
+    lfoBreath.connect(lfoBreathAmt).connect(this.crowdSwelGain.gain);
+    lfoBreath.start();
+
+    this.lfoOscs = [lfo1, lfo2, lfoBreath];
+
+    this.crowdSwelGain.connect(crowdHP).connect(crowdLP).connect(this.crowdBus);
+    this.crowdBus.connect(this.masterGain);
+    this.crowdBus.connect(this.reverbSendGain);
+    this.crowdBus.gain.value = this.crowdBaseLevel;
+
+    // Warm pink-noise rain / breeze bed (much softer & more natural than white noise)
+    const rainSrc = ctx.createBufferSource();
+    rainSrc.buffer = this.pinkBuffer;
+    rainSrc.loop = true;
+    const rainBP = ctx.createBiquadFilter();
+    rainBP.type = 'bandpass';
+    rainBP.frequency.value = 1350;
+    rainBP.Q.value = 0.55;
+    this.rainGain = ctx.createGain();
+    this.rainGain.gain.value = 0;
+    rainSrc.connect(rainBP).connect(this.rainGain).connect(this.masterGain);
+    rainSrc.start();
+  }
+
+  /** Periodic organic ballpark background bursts (distant claps, soft swells, faint cheers) */
+  private startCrowdLifeLoop() {
+    if (this.crowdEventTimer !== null) return;
+    this.crowdEventTimer = window.setInterval(() => {
+      if (!this.enabled || !this.ctx || !this.masterGain) return;
+      const r = Math.random();
+      if (r < 0.36) {
+        // Distant spontaneous smattering of applause
+        this.spawnApplauseBurst(5 + Math.floor(Math.random() * 6), 0.12 + this.crowdBaseLevel * 0.25, 0.9);
+      } else if (r < 0.58) {
+        // Soft rolling ballpark murmur swell
+        this.spawnVocalSwell(0.14 + this.crowdBaseLevel * 0.2, 520, 880, 1.3);
+      } else if (r < 0.72) {
+        // Faint distant vendor / fan "woo!"
+        this.spawnDistantWoo(0.065);
+      }
+    }, 3200);
+  }
+
+  private stopCrowdLifeLoop() {
+    if (this.crowdEventTimer !== null) {
+      window.clearInterval(this.crowdEventTimer);
+      this.crowdEventTimer = null;
+    }
+  }
+
+  private spawnApplauseBurst(count: number, vol: number, spreadSec: number) {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    for (let i = 0; i < count; i++) {
+      const t = now + Math.random() * spreadSec;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      // Distinct palm-cupped handclap resonances (850Hz–2200Hz)
+      bp.frequency.value = 880 + Math.random() * 1280;
+      bp.Q.value = 2.6 + Math.random() * 2.2;
+      const g = ctx.createGain();
+      const peak = vol * (0.45 + Math.random() * 0.75);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(peak, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.032 + Math.random() * 0.032);
+
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pan) {
+        pan.pan.value = (Math.random() * 2 - 1) * 0.85;
+        src.connect(bp).connect(g).connect(pan).connect(this.masterGain);
+        if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      } else {
+        src.connect(bp).connect(g).connect(this.masterGain);
+      }
+      src.start(t);
+      src.stop(t + 0.08);
+    }
+  }
+
+  private spawnVocalSwell(vol: number, startHz: number, peakHz: number, dur: number) {
+    if (!this.ctx || !this.masterGain || !this.murmurBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.murmurBuffer;
+    src.playbackRate.value = 0.88 + Math.random() * 0.34;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(startHz, now);
+    f.frequency.exponentialRampToValueAtTime(peakHz, now + dur * 0.38);
+    f.frequency.exponentialRampToValueAtTime(startHz * 0.9, now + dur);
+    f.Q.value = 2.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + dur * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(f).connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    src.start(now, Math.random() * 2.0);
+    src.stop(now + dur + 0.08);
+  }
+
+  private spawnDistantWoo(vol: number) {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    const base = 420 + Math.random() * 140;
+    osc.frequency.setValueAtTime(base, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.48, now + 0.16);
+    osc.frequency.exponentialRampToValueAtTime(base * 1.18, now + 0.42);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = base * 1.3;
+    bp.Q.value = 3.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) {
+      pan.pan.value = (Math.random() * 2 - 1) * 0.8;
+      osc.connect(bp).connect(g).connect(pan).connect(this.masterGain);
+    } else {
+      osc.connect(bp).connect(g).connect(this.masterGain);
+    }
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    osc.start(now);
+    osc.stop(now + 0.48);
+  }
+
+  // --- Rich Multi-Rank Ballpark Music Sequencer (3 Tracks) ---
+
+  private startMusicLoop() {
+    if (this.musicTimer !== null || !this.ctx || !this.musicGain) return;
+
+    if (this.musicTrack === 'funk') {
+      // Energetic Stadium Walk-Up Funk (116 BPM feel -> 129ms 16th steps)
+      const bass = [
+        130.81, 0, 130.81, 155.56, 174.61, 0, 196.0, 0,
+        130.81, 0, 155.56, 174.61, 196.0, 0, 233.08, 196.0,
+      ];
+      const brassStabs: (number[] | null)[] = [
+        [261.63, 311.13, 392.0], null, null, null,
+        null, null, [261.63, 311.13, 392.0], null,
+        null, null, [293.66, 349.23, 440.0], null,
+        [233.08, 293.66, 349.23], null, [261.63, 311.13, 392.0], null,
+      ];
+      this.musicTimer = window.setInterval(() => {
+        if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+        const now = this.ctx.currentTime;
+        const s = this.musicStep % 16;
+        // Drums: punchy stadium kick, snappy snare, rhythmic claps & hats
+        if (s === 0 || s === 6 || s === 8 || s === 10) this.triggerDrumKick(now, 0.34);
+        if (s === 4 || s === 12) {
+          this.triggerDrumSnare(now, 0.24);
+          this.spawnApplauseBurst(3, 0.14, 0.03);
+        }
+        if (s % 2 === 0) this.triggerHiHat(now, s % 4 === 2 ? 0.12 : 0.07);
+        // Funky bassline
+        if (bass[s] > 0) this.triggerBassNote(bass[s], now, 0.18, 0.3);
+        // Brass stabs
+        const stab = brassStabs[s];
+        if (stab) {
+          stab.forEach((f) => this.triggerDrawbarOrgan(f, now, 0.18, 0.095));
+        }
+        this.musicStep = (this.musicStep + 1) % 16;
+      }, 148);
+      return;
+    }
+
+    if (this.musicTrack === 'stretch') {
+      // Joyful 7th-Inning Waltz (Take Me Out to the Ballgame inspired, 3/4 groove!)
+      const waltzChords = [
+        [261.63, 329.63, 392.0], // C
+        [261.63, 329.63, 392.0], // C
+        [349.23, 440.0, 523.25], // F
+        [293.66, 392.0, 493.88], // G
+      ];
+      const waltzMel = [
+        261.63, 0, 523.25, 440.0, 392.0, 329.63,
+        392.0, 0, 0, 293.66, 0, 0,
+        261.63, 0, 523.25, 440.0, 392.0, 329.63,
+        392.0, 0, 440.0, 493.88, 523.25, 0,
+      ];
+      this.musicTimer = window.setInterval(() => {
+        if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+        const now = this.ctx.currentTime;
+        const s = this.musicStep % waltzMel.length;
+        const bar = Math.floor(s / 6) % waltzChords.length;
+        const beat = s % 3;
+        if (beat === 0) {
+          this.triggerBassNote(waltzChords[bar][0] * 0.5, now, 0.34, 0.24);
+          this.triggerDrumKick(now, 0.22);
+        } else {
+          waltzChords[bar].forEach((f) => this.triggerDrawbarOrgan(f, now, 0.16, 0.06));
+          if (beat === 1) this.spawnApplauseBurst(2, 0.08, 0.03);
+        }
+        const m = waltzMel[s];
+        if (m > 0) this.triggerDrawbarOrgan(m, now, 0.34, 0.16);
+        this.musicStep = (this.musicStep + 1) % waltzMel.length;
+      }, 255);
+      return;
+    }
+
+    // Default: Classic Multi-Rank Hammond Drawbar Ballpark Organ with Swing Rhythm
+    const chords = [
+      [261.63, 329.63, 392.0, 523.25], // C
+      [349.23, 440.0, 523.25, 698.46], // F
+      [293.66, 392.0, 493.88, 587.33], // G7
+      [261.63, 329.63, 392.0, 659.25], // Cmaj7
+    ];
+    const melody = [
+      523.25, 0, 587.33, 659.25, 523.25, 392.0, 440.0, 0,
+      698.46, 0, 659.25, 587.33, 523.25, 440.0, 392.0, 0,
+      392.0, 493.88, 587.33, 0, 659.25, 587.33, 493.88, 0,
+      523.25, 659.25, 783.99, 659.25, 523.25, 0, 0, 0,
+    ];
+    this.musicTimer = window.setInterval(() => {
+      if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+      const now = this.ctx.currentTime;
+      const step = this.musicStep % melody.length;
+      const chordIdx = Math.floor(step / 8) % chords.length;
+
+      // Walking bassline + kick/brush rhythm
+      if (step % 2 === 0) {
+        const bassNote = chords[chordIdx][(step / 2) % 4] * 0.5;
+        this.triggerBassNote(bassNote, now, 0.25, 0.26);
+        if (step % 4 === 0) this.triggerDrumKick(now, 0.2);
+        else this.triggerDrumSnare(now, 0.1);
+      }
+      if (step % 2 === 1) {
+        this.triggerHiHat(now, 0.055);
+      }
+      // Lush sustained Hammond chord pad on downbeat
+      if (step % 8 === 0) {
+        chords[chordIdx].slice(0, 3).forEach((freq) => {
+          this.triggerDrawbarOrgan(freq, now, 1.35, 0.055);
+        });
+      }
+      // Lead drawbar organ melody
+      const melFreq = melody[step];
+      if (melFreq > 0) {
+        this.triggerDrawbarOrgan(melFreq, now, 0.24, 0.145);
+      }
+      this.musicStep = (this.musicStep + 1) % melody.length;
+    }, 220);
+  }
+
+  /** Rich 3-harmonic Hammond drawbar organ note with subtle rotary shimmer */
+  private triggerDrawbarOrgan(freq: number, startTime: number, dur: number, vol: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.001, startTime);
+    out.gain.linearRampToValueAtTime(vol, startTime + 0.018);
+    out.gain.setValueAtTime(vol * 0.86, startTime + dur * 0.65);
+    out.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 2600;
+    out.connect(lp).connect(this.musicGain);
+
+    // Drawbars: 8' (fundamental), 4' (octave), 2-2/3' (fifth)
+    const harmonics: [number, number, OscillatorType][] = [
+      [1.0, 0.58, 'triangle'],
+      [2.0, 0.26, 'sine'],
+      [3.0, 0.11, 'sine'],
+    ];
+    harmonics.forEach(([mult, weight, type]) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = freq * mult + (mult === 2 ? 0.8 : 0); // subtle Leslie chorus detune
+      const hg = ctx.createGain();
+      hg.gain.value = weight;
+      osc.connect(hg).connect(out);
+      osc.start(startTime);
+      osc.stop(startTime + dur + 0.04);
+    });
+  }
+
+  private triggerBassNote(freq: number, startTime: number, dur: number, vol: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq * 1.02, startTime);
+    osc.frequency.exponentialRampToValueAtTime(freq, startTime + 0.04);
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 440;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, startTime);
+    g.gain.linearRampToValueAtTime(vol, startTime + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
+    osc.connect(lp).connect(g).connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + dur + 0.04);
+  }
+
+  private triggerDrumKick(startTime: number, vol: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(132, startTime);
+    osc.frequency.exponentialRampToValueAtTime(44, startTime + 0.11);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.16);
+    osc.connect(g).connect(this.musicGain);
+    osc.start(startTime);
+    osc.stop(startTime + 0.18);
+  }
+
+  private triggerDrumSnare(startTime: number, vol: number) {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 1850;
+    bp.Q.value = 1.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.09);
+    n.connect(bp).connect(g).connect(this.musicGain);
+    n.start(startTime);
+    n.stop(startTime + 0.1);
+  }
+
+  private triggerHiHat(startTime: number, vol: number) {
+    if (!this.ctx || !this.musicGain || !this.noiseBuffer) return;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 6200;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(vol, startTime);
+    g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.04);
+    n.connect(hp).connect(g).connect(this.musicGain);
+    n.start(startTime);
+    n.stop(startTime + 0.05);
+  }
+
+  private stopMusicLoop() {
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+  }
+
+  // --- Crowd Level & Environmental Controls ---
+
+  public setCrowdBaseLevel(fillPct: number) {
+    this.crowdBaseLevel = 0.06 + Math.max(0, Math.min(1, fillPct)) * 0.19;
+    if (this.ctx && this.crowdBus) {
+      this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel, this.ctx.currentTime, 0.55);
+    }
+  }
+
+  public setRainLevel(level: number) {
+    if (!this.ctx || !this.rainGain) return;
+    this.rainGain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.34, this.ctx.currentTime, 0.35);
+  }
+
+  // --- Rich Layered Baseball Sound Effects ---
+
+  public playPitchWhoosh() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.pinkBuffer) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.pinkBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(1650, now);
+    f.frequency.exponentialRampToValueAtTime(340, now + 0.19);
+    f.Q.value = 2.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.45, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    n.connect(f).connect(g).connect(this.masterGain);
+    n.start(now, Math.random() * 1.2);
+    n.stop(now + 0.23);
+  }
+
+  public playMittPop() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    // Deep leather pocket thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(58, now + 0.085);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.72, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.095);
+    osc.connect(og).connect(this.masterGain);
+    if (this.reverbSendGain) og.connect(this.reverbSendGain);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    // Crisp leather slap transient
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.noiseBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1100;
+    f.Q.value = 1.4;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.44, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    n.connect(f).connect(g).connect(this.masterGain);
+    n.start(now);
+    n.stop(now + 0.06);
+  }
+
+  /** Realistic 3-layer sweet-spot ash/maple bat CRACK with stadium slapback echo */
+  public playBatCrack(power = 0.85) {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const vol = Math.max(0.4, Math.min(1.0, power));
+
+    // Layer 1: Hollow barrel wood resonance
+    const wood = ctx.createOscillator();
+    wood.type = 'triangle';
+    wood.frequency.setValueAtTime(660 + vol * 160, now);
+    wood.frequency.exponentialRampToValueAtTime(195, now + 0.065);
+    const woodG = ctx.createGain();
+    woodG.gain.setValueAtTime(0.85 * vol, now);
+    woodG.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    wood.connect(woodG).connect(this.masterGain);
+    if (this.reverbSendGain) woodG.connect(this.reverbSendGain);
+    wood.start(now);
+    wood.stop(now + 0.1);
+
+    // Layer 2: High sweet-spot snap ("CRACK!")
+    const snap = ctx.createBufferSource();
+    snap.buffer = this.noiseBuffer;
+    const snapBP = ctx.createBiquadFilter();
+    snapBP.type = 'bandpass';
+    snapBP.frequency.value = 2350 + vol * 550;
+    snapBP.Q.value = 2.8;
+    const snapG = ctx.createGain();
+    snapG.gain.setValueAtTime(0.95 * vol, now);
+    snapG.gain.exponentialRampToValueAtTime(0.001, now + 0.042);
+    snap.connect(snapBP).connect(snapG).connect(this.masterGain);
+    if (this.reverbSendGain) snapG.connect(this.reverbSendGain);
+    snap.start(now);
+    snap.stop(now + 0.055);
+
+    // Layer 3: Solid ball compression thud
+    const body = ctx.createOscillator();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(195, now);
+    body.frequency.exponentialRampToValueAtTime(64, now + 0.07);
+    const bodyG = ctx.createGain();
+    bodyG.gain.setValueAtTime(0.62 * vol, now);
+    bodyG.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    body.connect(bodyG).connect(this.masterGain);
+    body.start(now);
+    body.stop(now + 0.09);
+
+    // Immediate surprised crowd intake on big contact
+    if (vol >= 0.78) {
+      window.setTimeout(() => this.spawnVocalSwell(0.28 * vol, 480, 1120, 0.9), 90);
+    }
+  }
+
+  public playFoulPing() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1580, now);
+    osc.frequency.exponentialRampToValueAtTime(490, now + 0.055);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    osc.connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    osc.start(now);
+    osc.stop(now + 0.07);
+  }
+
+  public playWallThud() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.7, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
+    osc.connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    osc.start(now);
+    osc.stop(now + 0.23);
+  }
+
+  public playUmpireCall(kind: 'strike' | 'out' | 'safe') {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const seq: number[] =
+      kind === 'strike' ? [330, 440] : kind === 'out' ? [311.13, 220] : [392, 523.25];
+    seq.forEach((f, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + idx * 0.1);
+      g.gain.linearRampToValueAtTime(0.14, now + idx * 0.1 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.12);
+      osc.connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now + idx * 0.1);
+      osc.stop(now + idx * 0.1 + 0.14);
+    });
+  }
+
+  /** Realistic erupting stadium crowd roar + layered clapping shower + airhorn on HRs */
+  public playCheer(intensity = 0.65) {
+    if (!this.enabled || !this.ctx || !this.crowdBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const amt = Math.max(0.25, Math.min(1.0, intensity));
+
+    // Lift formant bed with bright roaring vocal resonance
+    this.crowdBus.gain.cancelScheduledValues(now);
+    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel + amt * 0.42, now, 0.18);
+    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel, now + 2.4 + amt * 1.1, 1.0);
+    if (this.crowdFormantMid) {
+      this.crowdFormantMid.frequency.setTargetAtTime(840 + amt * 220, now, 0.25);
+      this.crowdFormantMid.frequency.setTargetAtTime(640, now + 2.5, 1.1);
+    }
+    if (this.crowdFormantHigh) {
+      this.crowdFormantHigh.frequency.setTargetAtTime(1620 + amt * 260, now, 0.25);
+      this.crowdFormantHigh.frequency.setTargetAtTime(1260, now + 2.5, 1.1);
+    }
+
+    // Layered human roar swells
+    this.spawnVocalSwell(0.32 * amt, 420, 980, 1.9);
+    window.setTimeout(() => this.spawnVocalSwell(0.24 * amt, 540, 1220, 1.7), 180);
+
+    // Authentic stereo handclap shower (sounds like real hands erupting!)
+    this.spawnApplauseBurst(Math.round(14 + amt * 18), 0.24 * amt, 2.1);
+
+    // Excited fan "woo!" voices scattered through the roar
+    this.spawnDistantWoo(0.11 * amt);
+    if (amt >= 0.72) {
+      window.setTimeout(() => this.spawnDistantWoo(0.12 * amt), 340);
+      window.setTimeout(() => this.spawnApplauseBurst(12, 0.18 * amt, 1.4), 950);
+    }
+    // Stadium celebratory horn on home runs / sellouts
+    if (amt >= 0.92) {
+      this.playStadiumHorn();
+    }
+  }
+
+  public playStadiumHorn() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Deep stadium celebration horn blast (detuned pair)
+    [130.81, 196.0, 261.63].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = i === 0 ? 520 : 980;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(i === 0 ? 0.16 : 0.08, now + 0.08);
+      g.gain.setValueAtTime(i === 0 ? 0.14 : 0.07, now + 0.65);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 1.15);
+      osc.connect(lp).connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now);
+      osc.stop(now + 1.2);
+    });
+  }
+
+  public playCrowdGasp() {
+    if (!this.enabled || !this.ctx) return;
+    this.spawnVocalSwell(0.32, 340, 860, 0.72);
+  }
+
+  public playBoo() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.murmurBuffer) return;
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.murmurBuffer;
+    src.playbackRate.value = 0.72;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(340, now);
+    f.frequency.exponentialRampToValueAtTime(205, now + 1.1);
+    f.Q.value = 2.9;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.36, now + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+    src.connect(f).connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    src.start(now);
+    src.stop(now + 1.4);
+  }
+
+  public playFireworkBoom() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+
+    // 1) Quick ascending mortar whistle
+    const wh = ctx.createOscillator();
+    wh.type = 'sine';
+    wh.frequency.setValueAtTime(620, now);
+    wh.frequency.exponentialRampToValueAtTime(2150, now + 0.34);
+    const wg = ctx.createGain();
+    wg.gain.setValueAtTime(0.001, now);
+    wg.gain.linearRampToValueAtTime(0.06, now + 0.06);
+    wg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+    wh.connect(wg).connect(this.masterGain);
+    wh.start(now);
+    wh.stop(now + 0.38);
+
+    // 2) Deep booming detonation
+    const boomT = now + 0.38;
+    const sub = ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(115, boomT);
+    sub.frequency.exponentialRampToValueAtTime(32, boomT + 0.55);
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0.65, boomT);
+    sg.gain.exponentialRampToValueAtTime(0.001, boomT + 0.7);
+    sub.connect(sg).connect(this.masterGain);
+    if (this.reverbSendGain) sg.connect(this.reverbSendGain);
+    sub.start(boomT);
+    sub.stop(boomT + 0.75);
+
+    // 3) Burst whoosh + sparkling crackle pops
+    const burst = ctx.createBufferSource();
+    burst.buffer = this.noiseBuffer;
+    const blp = ctx.createBiquadFilter();
+    blp.type = 'lowpass';
+    blp.frequency.setValueAtTime(1400, boomT);
+    blp.frequency.exponentialRampToValueAtTime(240, boomT + 0.7);
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0.45, boomT);
+    bg.gain.exponentialRampToValueAtTime(0.001, boomT + 0.75);
+    burst.connect(blp).connect(bg).connect(this.masterGain);
+    if (this.reverbSendGain) bg.connect(this.reverbSendGain);
+    burst.start(boomT);
+    burst.stop(boomT + 0.8);
+
+    for (let i = 0; i < 8; i++) {
+      const ct = boomT + 0.16 + Math.random() * 0.55;
+      const cn = ctx.createBufferSource();
+      cn.buffer = this.noiseBuffer;
+      const chp = ctx.createBiquadFilter();
+      chp.type = 'highpass';
+      chp.frequency.value = 3400 + Math.random() * 2000;
+      const cg = ctx.createGain();
+      cg.gain.setValueAtTime(0.11, ct);
+      cg.gain.exponentialRampToValueAtTime(0.001, ct + 0.03);
+      cn.connect(chp).connect(cg).connect(this.masterGain);
+      cn.start(ct);
+      cn.stop(ct + 0.04);
+    }
+  }
+
+  public playSceneWhoosh() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.pinkBuffer) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.pinkBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.setValueAtTime(260, now);
+    f.frequency.exponentialRampToValueAtTime(1600, now + 0.14);
+    f.frequency.exponentialRampToValueAtTime(320, now + 0.36);
+    f.Q.value = 1.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.32, now + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    n.connect(f).connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    n.start(now, Math.random());
+    n.stop(now + 0.42);
+  }
+
+  public playStoryStinger() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Warm cinematic broadcast brass/bell chord (Cmaj9 shimmer)
+    const freqs = [261.63, 329.63, 392.0, 493.88, 587.33];
+    freqs.forEach((f, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = i < 2 ? 'triangle' : 'sine';
+      osc.frequency.value = f;
+      const g = this.ctx.createGain();
+      const start = now + i * 0.055;
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.095, start + 0.06);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.95);
+      osc.connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(start);
+      osc.stop(start + 1.0);
+    });
+  }
+
+  public playTrafficHorn() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    [358, 454].forEach((freq) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 920;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.048, now + 0.025);
+      g.gain.setValueAtTime(0.048, now + 0.24);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      osc.connect(filter).connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now);
+      osc.stop(now + 0.38);
+    });
+  }
+
+  public playReplayStinger() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    this.playSceneWhoosh();
+    const now = this.ctx.currentTime;
+    [440, 554.37, 659.25, 880].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + i * 0.045);
+      g.gain.linearRampToValueAtTime(0.14, now + i * 0.045 + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.26);
+      osc.connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now + i * 0.045);
+      osc.stop(now + i * 0.045 + 0.28);
+    });
+  }
+
+  public playThunder() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.pinkBuffer) return;
+    const now = this.ctx.currentTime;
+    const n = this.ctx.createBufferSource();
+    n.buffer = this.pinkBuffer;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(165, now);
+    f.frequency.exponentialRampToValueAtTime(42, now + 2.2);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.95, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 2.8);
+    n.connect(f).connect(g).connect(this.masterGain);
+    n.start(now);
+    n.stop(now + 2.9);
+  }
+
+  public playOrganCharge() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const notes: [number, number, number][] = [
+      [392.0, 0.0, 0.13],
+      [523.25, 0.14, 0.13],
+      [659.25, 0.28, 0.13],
+      [783.99, 0.42, 0.24],
+      [659.25, 0.68, 0.12],
+      [783.99, 0.82, 0.58],
+    ];
+    notes.forEach(([freq, offset, dur]) => {
+      if (!this.ctx || !this.masterGain) return;
+      const out = this.ctx.createGain();
+      out.gain.setValueAtTime(0.001, now + offset);
+      out.gain.linearRampToValueAtTime(0.18, now + offset + 0.02);
+      out.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+      out.connect(this.masterGain);
+      if (this.reverbSendGain) out.connect(this.reverbSendGain);
+
+      [1.0, 2.0].forEach((mult, idx) => {
+        const osc = this.ctx!.createOscillator();
+        osc.type = idx === 0 ? 'sawtooth' : 'triangle';
+        osc.frequency.value = freq * mult;
+        const lp = this.ctx!.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 1950;
+        const hg = this.ctx!.createGain();
+        hg.gain.value = idx === 0 ? 0.68 : 0.34;
+        osc.connect(lp).connect(hg).connect(out);
+        osc.start(now + offset);
+        osc.stop(now + offset + dur + 0.05);
+      });
+    });
+    window.setTimeout(() => this.playCheer(0.62), 1080);
+  }
+
+  public playChime() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    [880, 1174.66, 1318.51].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.12, now + i * 0.075);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.075 + 0.34);
+      osc.connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now + i * 0.075);
+      osc.stop(now + i * 0.075 + 0.36);
+    });
+  }
+
+  public setSuiteAmbience(inSuite: boolean) {
+    if (!this.ctx || !this.masterGain || !this.enabled) return;
+    this.masterGain.gain.setTargetAtTime(inSuite ? 0.28 : 0.44, this.ctx.currentTime, 0.25);
+  }
+
+  public playWalkieAlert() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    [1180, 1540, 1180].forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2200;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.055, now + i * 0.065);
+      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.065 + 0.055);
+      osc.connect(lp).connect(g).connect(this.masterGain);
+      osc.start(now + i * 0.065);
+      osc.stop(now + i * 0.065 + 0.065);
+    });
+  }
+
+  public dispose() {
+    this.stopMusicLoop();
+    this.stopCrowdLifeLoop();
+    this.lfoOscs.forEach((o) => {
+      try {
+        o.stop();
+      } catch {
+        // ignore
+      }
+    });
+    this.lfoOscs = [];
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+    }
+  }
+}

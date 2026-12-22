@@ -1,0 +1,385 @@
+import { useState } from 'react';
+import { ChevronDown, ChevronUp, Music, Sparkles, Sun, Video } from 'lucide-react';
+import { CAMERA_PRESETS, TIME_PRESETS, WEATHER_OPTIONS } from '../data/parkData';
+import type { CameraFollowStyle, CameraPresetId, GameSnapshot, WeatherMode } from '../types/stadium';
+
+type DockTab = 'views' | 'sky' | 'park';
+
+interface BottomDockProps {
+  collapsed: boolean;
+  onToggleCollapse: () => void;
+  activePreset: CameraPresetId;
+  onSelectPreset: (id: CameraPresetId) => void;
+  hourOfDay: number;
+  onChangeHour: (h: number) => void;
+  weather: WeatherMode;
+  onChangeWeather: (w: WeatherMode) => void;
+  game: GameSnapshot;
+  playSpeed: number;
+  onChangePlaySpeed: (s: number) => void;
+  onTriggerHomeRun: () => void;
+  onTriggerSingle: () => void;
+  onTriggerWave: () => void;
+  onCelebrateRowdie: () => void;
+  onPlayOrgan: () => void;
+  showDimensions: boolean;
+  onToggleDimensions: () => void;
+  autoRotate: boolean;
+  onToggleAutoRotate: () => void;
+  quality: 'sharp' | 'fast';
+  onToggleQuality: () => void;
+  followStyle: CameraFollowStyle;
+  onChangeFollowStyle: (style: CameraFollowStyle) => void;
+  onTriggerReplay: () => void;
+  musicOn: boolean;
+  onToggleMusic: () => void;
+  voiceOn: boolean;
+  onToggleVoice: () => void;
+  reducedMotion: boolean;
+  onToggleReducedMotion: () => void;
+  quickDay?: number;
+  onQuickDay?: () => void;
+}
+
+function formatHour(hour: number) {
+  const h24 = Math.floor(hour) % 24;
+  const m = Math.floor((hour - Math.floor(hour)) * 60);
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(m).padStart(2, '0')} ${ampm}`;
+}
+
+export function BottomDock({
+  collapsed,
+  onToggleCollapse,
+  activePreset,
+  onSelectPreset,
+  hourOfDay,
+  onChangeHour,
+  weather,
+  onChangeWeather,
+  game,
+  playSpeed,
+  onChangePlaySpeed,
+  onTriggerHomeRun,
+  onTriggerSingle,
+  onTriggerWave,
+  onCelebrateRowdie,
+  onPlayOrgan,
+  showDimensions,
+  onToggleDimensions,
+  autoRotate,
+  onToggleAutoRotate,
+  quality,
+  onToggleQuality,
+  followStyle,
+  onChangeFollowStyle,
+  onTriggerReplay,
+  musicOn,
+  onToggleMusic,
+  voiceOn,
+  onToggleVoice,
+  reducedMotion,
+  onToggleReducedMotion,
+  quickDay,
+  onQuickDay,
+}: BottomDockProps) {
+  const [tab, setTab] = useState<DockTab>('views');
+  const currentPresetLabel = CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'View';
+
+  if (collapsed) {
+    return (
+      <div className="pointer-events-none fixed inset-x-0 bottom-[max(0.625rem,env(safe-area-inset-bottom))] z-20 flex items-center justify-center gap-2 px-3">
+        {quickDay !== undefined && onQuickDay && (
+          <button
+            onClick={onQuickDay}
+            className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-[#d4a34b]/40 px-3 py-2 text-xs font-semibold text-[#fef3c7] hover:bg-[#1e5440] transition-colors cursor-pointer whitespace-nowrap"
+            style={{ backgroundColor: 'rgba(22, 64, 48, 0.90)' }}
+          >
+            <span>▶ Day {quickDay}</span>
+          </button>
+        )}
+        <button
+          onClick={onToggleCollapse}
+          aria-expanded={false}
+          className="pointer-events-auto flex items-center gap-2 rounded-lg border border-white/14 px-3.5 py-2 text-xs font-medium text-slate-100 hover:border-[#d4a34b]/50 transition-colors cursor-pointer whitespace-nowrap"
+          style={{ backgroundColor: 'rgba(11, 17, 26, 0.84)' }}
+        >
+          <ChevronUp className="h-3.5 w-3.5 text-[#d4a34b]" />
+          <span>Controls</span>
+          <span aria-hidden="true" className="hidden sm:inline text-white/25">·</span>
+          <span className="hidden sm:inline text-slate-300 font-normal">{currentPresetLabel}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-[max(0.625rem,env(safe-area-inset-bottom))] z-20 flex flex-col items-center px-2 sm:px-4">
+      <div
+        className="pointer-events-auto w-full max-w-[780px] overflow-hidden rounded-xl border border-white/14 px-2.5 py-2 shadow-2xl"
+        style={{ backgroundColor: 'rgba(11, 17, 26, 0.90)' }}
+      >
+        {/* Minimal Single Header Row */}
+        <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+            <button
+              onClick={() => setTab('views')}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'views' ? 'bg-[#b51e2e] text-white' : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <Video className="h-3.5 w-3.5" />
+              <span>Views</span>
+            </button>
+            <button
+              onClick={() => setTab('sky')}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'sky' ? 'bg-[#b51e2e] text-white' : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <Sun className="h-3.5 w-3.5" />
+              <span>Sky</span>
+            </button>
+            <button
+              onClick={() => setTab('park')}
+              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                tab === 'park' ? 'bg-[#b51e2e] text-white' : 'text-slate-300 hover:bg-white/10'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Park</span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="hidden sm:inline font-mono text-[11px] text-slate-300 tabular-nums">
+              {formatHour(hourOfDay)}
+            </span>
+            <button
+              onClick={onToggleCollapse}
+              aria-label="Hide controls"
+              aria-expanded={true}
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-slate-300 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            >
+              <ChevronDown className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Hide</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Single-Row Scrollable Controls per Tab */}
+        {tab === 'views' && (
+          <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
+            {CAMERA_PRESETS.map((p) => (
+              <button
+                key={p.id}
+                onClick={() => onSelectPreset(p.id)}
+                title={p.description}
+                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activePreset === p.id
+                    ? 'bg-[#164030] text-[#fef3c7] ring-1 ring-[#d4a34b]'
+                    : 'bg-white/6 text-slate-200 hover:bg-white/14'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+            <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
+            <button
+              onClick={onToggleDimensions}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                showDimensions
+                  ? 'bg-[#b51e2e] text-white'
+                  : 'bg-white/6 text-slate-200 hover:bg-white/14'
+              }`}
+            >
+              Lines
+            </button>
+            <button
+              onClick={onToggleAutoRotate}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                autoRotate
+                  ? 'bg-[#d4a34b] text-slate-950 font-semibold'
+                  : 'bg-white/6 text-slate-200 hover:bg-white/14'
+              }`}
+            >
+              Orbit
+            </button>
+            <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
+            {([
+              ['broadcast', 'Cam: TV'],
+              ['chase', 'Cam: Chase'],
+              ['skyline', 'Cam: Wide'],
+              ['bottlenecks', 'Cam: Issues'],
+              ['tour', 'Cam: Director'],
+              ['off', 'Cam: Off'],
+            ] as [CameraFollowStyle, string][]).map(([style, label]) => (
+              <button
+                key={style}
+                onClick={() => onChangeFollowStyle(style)}
+                title={
+                  style === 'bottlenecks'
+                    ? 'Auto-follow live traffic, parking, construction & stand queues'
+                    : style === 'tour'
+                      ? 'Director mode: follow live hits AND sweep to active bottlenecks'
+                      : style === 'broadcast'
+                        ? 'Track batted balls with TV framing'
+                        : style === 'chase'
+                          ? 'Chase behind hit balls'
+                          : style === 'skyline'
+                            ? 'Wide stadium tracking shot'
+                            : 'Manual free camera'
+                }
+                className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  followStyle === style
+                    ? 'bg-[#164030] text-[#fef3c7] ring-1 ring-[#d4a34b]'
+                    : 'bg-white/6 text-slate-300 hover:bg-white/14'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+            <button
+              onClick={onTriggerReplay}
+              title="Instant slow-mo replay of last hit (R)"
+              className="rounded-md bg-[#d4a34b]/20 px-2.5 py-1.5 text-xs font-semibold text-[#fef3c7] hover:bg-[#d4a34b]/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Replay
+            </button>
+            <button
+              onClick={onToggleQuality}
+              className="rounded-md bg-white/6 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/14 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {quality === 'sharp' ? 'Sharp' : 'Fast'}
+            </button>
+          </div>
+        )}
+
+        {tab === 'sky' && (
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-2 min-w-[145px] shrink-0">
+              <Sun className="h-3.5 w-3.5 text-[#fbbf24] shrink-0" />
+              <input
+                type="range"
+                min={5}
+                max={23.9}
+                step={0.1}
+                value={hourOfDay}
+                onChange={(e) => onChangeHour(parseFloat(e.target.value))}
+                className="vf-slider w-24 sm:w-28"
+                aria-label="Time of day"
+              />
+            </div>
+            {TIME_PRESETS.map((tp) => (
+              <button
+                key={tp.label}
+                onClick={() => onChangeHour(tp.hour)}
+                className="rounded-md bg-white/6 px-2 py-1 text-xs text-slate-200 hover:bg-white/14 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {tp.label}
+              </button>
+            ))}
+            <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
+            {WEATHER_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                onClick={() => onChangeWeather(opt.id)}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  weather === opt.id
+                    ? 'bg-[#164030] text-white ring-1 ring-[#d4a34b]'
+                    : 'bg-white/6 text-slate-300 hover:bg-white/14'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {tab === 'park' && (
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+            <button
+              onClick={onTriggerHomeRun}
+              className="rounded-md bg-[#b51e2e] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#cf2538] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Demo HR
+            </button>
+            <button
+              onClick={onTriggerSingle}
+              className="rounded-md bg-white/8 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-white/16 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Single
+            </button>
+            <button
+              onClick={onTriggerReplay}
+              className="rounded-md bg-[#d4a34b]/20 px-2.5 py-1.5 text-xs font-semibold text-[#fef3c7] hover:bg-[#d4a34b]/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Replay
+            </button>
+            <button
+              onClick={onCelebrateRowdie}
+              className="rounded-md bg-[#d4a34b] px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-[#e5b55c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Rowdie
+            </button>
+            <button
+              onClick={onTriggerWave}
+              className="rounded-md bg-[#164030] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#1e5440] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Wave
+            </button>
+            <button
+              onClick={onPlayOrgan}
+              className="flex items-center gap-1 rounded-md bg-white/8 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/16 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Music className="h-3.5 w-3.5" />
+              <span>Organ</span>
+            </button>
+            <button
+              onClick={onToggleMusic}
+              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                musicOn ? 'bg-[#d4a34b] text-slate-950 font-semibold' : 'bg-white/8 text-slate-300 hover:bg-white/16'
+              }`}
+            >
+              {musicOn ? 'Music On' : 'Music'}
+            </button>
+            <button
+              onClick={onToggleVoice}
+              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                voiceOn ? 'bg-emerald-500 text-slate-950 font-semibold' : 'bg-white/8 text-slate-300 hover:bg-white/16'
+              }`}
+            >
+              {voiceOn ? 'Booth On' : 'Booth'}
+            </button>
+            <button
+              onClick={onToggleReducedMotion}
+              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                reducedMotion ? 'bg-sky-400 text-slate-950 font-semibold' : 'bg-white/8 text-slate-300 hover:bg-white/16'
+              }`}
+            >
+              {reducedMotion ? 'Calm UI' : 'Motion'}
+            </button>
+            <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
+            {[0, 1, 2].map((s) => (
+              <button
+                key={s}
+                onClick={() => onChangePlaySpeed(s)}
+                className={`rounded-md px-2 py-1 text-xs font-mono transition-colors shrink-0 cursor-pointer ${
+                  playSpeed === s
+                    ? 'bg-white text-slate-950 font-semibold'
+                    : 'bg-white/6 text-slate-300 hover:bg-white/14'
+                }`}
+              >
+                {s === 0 ? 'Pause' : `${s}×`}
+              </button>
+            ))}
+            <span className="hidden sm:inline pl-1 font-mono text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+              {game.balls}-{game.strikes} · {game.outs}O
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

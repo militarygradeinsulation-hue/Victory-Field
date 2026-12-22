@@ -1,0 +1,337 @@
+export type MusicSceneMood =
+  | 'pregame'
+  | 'batting'
+  | 'celebration'
+  | 'concessions'
+  | 'suite'
+  | 'sunset';
+
+export interface MusicTrackMeta {
+  id: string;
+  title: string;
+  artist: string;
+  url: string;
+  moods: MusicSceneMood[];
+  shortLabel: string;
+}
+
+/**
+ * Real public-domain recordings bundled locally under /assets/music/
+ * (zero hotlink/CORS failures, zero paid API keys, 16+ minutes of varied real instruments).
+ */
+export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
+  {
+    id: 'ballgame_organ',
+    title: 'Take Me Out to the Ball Game',
+    artist: 'Stadium Organ (Public Domain)',
+    url: '/assets/music/ballgame_organ.mp3',
+    moods: ['batting', 'pregame'],
+    shortLabel: 'Ball Game Organ',
+  },
+  {
+    id: 'washington_post',
+    title: 'The Washington Post March',
+    artist: 'USAF Band of the Rockies',
+    url: '/assets/music/washington_post.mp3',
+    moods: ['pregame', 'celebration'],
+    shortLabel: 'Pep Band March',
+  },
+  {
+    id: 'crows_nest_jazz',
+    title: "Crow's Nest (Big Band Jazz)",
+    artist: 'USAF Dimensions in Blue',
+    url: '/assets/music/crows_nest_jazz.mp3',
+    moods: ['suite', 'sunset'],
+    shortLabel: 'Suite Jazz',
+  },
+  {
+    id: 'the_entertainer',
+    title: 'The Entertainer (Ragtime)',
+    artist: 'Scott Joplin · 1902',
+    url: '/assets/music/the_entertainer.mp3',
+    moods: ['concessions', 'sunset'],
+    shortLabel: 'Concourse Ragtime',
+  },
+  {
+    id: 'stars_stripes',
+    title: 'Stars & Stripes Forever',
+    artist: 'USAF Band of the West',
+    url: '/assets/music/stars_stripes.mp3',
+    moods: ['celebration', 'batting'],
+    shortLabel: 'Victory Brass',
+  },
+];
+
+export interface MusicDirectorSnapshot {
+  enabled: boolean;
+  autoMatch: boolean;
+  currentTrack: MusicTrackMeta;
+  mood: MusicSceneMood;
+}
+
+/**
+ * Dual-deck crossfading Adaptive Music Director:
+ * - Plays real bundled public-domain baseball/brass/jazz/ragtime MP3s
+ * - Smoothly crossfades between tracks (1.6s ramp)
+ * - Auto-matches music mood to gameplay scenes (with anti-thrash cooldown)
+ * - Auto-rotates without repeating the last song when a track finishes
+ * - Automatically ducks softly when announcer voice or suite ambience is active
+ */
+export class BallparkMusicDirector {
+  private enabled = false;
+  private autoMatch = true;
+  private mood: MusicSceneMood = 'pregame';
+  private duckedForVoice = false;
+  private duckedForSuite = false;
+  private currentIdx = 0;
+  private lastPlayedId = '';
+  private lastAutoSwitchAt = 0;
+  private activeDeck: 0 | 1 = 0;
+  private decks: [HTMLAudioElement | null, HTMLAudioElement | null] = [null, null];
+  private fadeTimer: number | null = null;
+  private deckVolumes: [number, number] = [0, 0];
+  private onChange?: (snap: MusicDirectorSnapshot) => void;
+
+  constructor(onChange?: (snap: MusicDirectorSnapshot) => void) {
+    this.onChange = onChange;
+  }
+
+  public setOnChange(cb: (snap: MusicDirectorSnapshot) => void) {
+    this.onChange = cb;
+    this.emit();
+  }
+
+  public getSnapshot(): MusicDirectorSnapshot {
+    return {
+      enabled: this.enabled,
+      autoMatch: this.autoMatch,
+      currentTrack: BALLPARK_PLAYLIST[this.currentIdx] ?? BALLPARK_PLAYLIST[0],
+      mood: this.mood,
+    };
+  }
+
+  private emit() {
+    this.onChange?.(this.getSnapshot());
+  }
+
+  private getTargetVolume(): number {
+    if (!this.enabled) return 0;
+    if (this.duckedForVoice) return 0.08;
+    if (this.duckedForSuite) return 0.16;
+    return 0.28;
+  }
+
+  private ensureDeck(idx: 0 | 1): HTMLAudioElement | null {
+    if (typeof Audio === 'undefined') return null;
+    if (!this.decks[idx]) {
+      const el = new Audio();
+      el.preload = 'auto';
+      el.loop = false;
+      el.volume = 0;
+      el.addEventListener('ended', () => {
+        if (idx === this.activeDeck && this.enabled) {
+          this.nextTrack(true);
+        }
+      });
+      this.decks[idx] = el;
+    }
+    return this.decks[idx];
+  }
+
+  public async setEnabled(on: boolean) {
+    this.enabled = on;
+    if (!on) {
+      this.fadeOutAll();
+      this.emit();
+      return;
+    }
+    const deck = this.ensureDeck(this.activeDeck);
+    if (!deck) return;
+    if (!deck.src) {
+      const initial = this.pickTrackForMood(this.mood);
+      this.currentIdx = initial;
+      deck.src = BALLPARK_PLAYLIST[initial].url;
+      this.lastPlayedId = BALLPARK_PLAYLIST[initial].id;
+    }
+    try {
+      await deck.play();
+    } catch {
+      // autoplay blocked until next gesture
+    }
+    this.animateVolumes(this.activeDeck, this.getTargetVolume(), 0);
+    this.emit();
+  }
+
+  public setAutoMatch(on: boolean) {
+    this.autoMatch = on;
+    this.emit();
+  }
+
+  public setDuckedForVoice(ducked: boolean) {
+    if (this.duckedForVoice === ducked) return;
+    this.duckedForVoice = ducked;
+    if (this.enabled) {
+      this.animateVolumes(this.activeDeck, this.getTargetVolume(), 0);
+    }
+  }
+
+  public setDuckedForSuite(inSuite: boolean) {
+    if (this.duckedForSuite === inSuite) return;
+    this.duckedForSuite = inSuite;
+    if (this.enabled) {
+      this.animateVolumes(this.activeDeck, this.getTargetVolume(), 0);
+    }
+  }
+
+  public setSceneMood(nextMood: MusicSceneMood, force = false) {
+    if (this.mood === nextMood && !force) return;
+    this.mood = nextMood;
+    if (!this.enabled || !this.autoMatch) {
+      this.emit();
+      return;
+    }
+
+    const current = BALLPARK_PLAYLIST[this.currentIdx];
+    // Already playing a track suited to this scene mood
+    if (current && current.moods.includes(nextMood) && !force) {
+      this.emit();
+      return;
+    }
+
+    const now = Date.now();
+    // Anti-thrash cooldown (14s) unless it's a forced big celebration / game mode switch
+    if (!force && now - this.lastAutoSwitchAt < 14000) {
+      this.emit();
+      return;
+    }
+
+    const picked = this.pickTrackForMood(nextMood);
+    if (picked !== this.currentIdx) {
+      this.lastAutoSwitchAt = now;
+      this.crossfadeTo(picked);
+    } else {
+      this.emit();
+    }
+  }
+
+  private pickTrackForMood(mood: MusicSceneMood): number {
+    const candidates = BALLPARK_PLAYLIST
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => t.moods.includes(mood));
+    const pool = candidates.length > 0 ? candidates : BALLPARK_PLAYLIST.map((t, i) => ({ t, i }));
+    const nonRepeat = pool.filter(({ t }) => t.id !== this.lastPlayedId);
+    const pickFrom = nonRepeat.length > 0 ? nonRepeat : pool;
+    return pickFrom[Math.floor(Math.random() * pickFrom.length)].i;
+  }
+
+  public nextTrack(preferCurrentMood = false) {
+    let nextIdx: number;
+    if (preferCurrentMood && this.autoMatch) {
+      nextIdx = this.pickTrackForMood(this.mood);
+    } else {
+      nextIdx = (this.currentIdx + 1) % BALLPARK_PLAYLIST.length;
+    }
+    if (nextIdx === this.currentIdx && BALLPARK_PLAYLIST.length > 1) {
+      nextIdx = (this.currentIdx + 1) % BALLPARK_PLAYLIST.length;
+    }
+    this.crossfadeTo(nextIdx);
+  }
+
+  public crossfadeTo(trackIdx: number) {
+    const safeIdx = ((trackIdx % BALLPARK_PLAYLIST.length) + BALLPARK_PLAYLIST.length) % BALLPARK_PLAYLIST.length;
+    const track = BALLPARK_PLAYLIST[safeIdx];
+    this.currentIdx = safeIdx;
+    this.lastPlayedId = track.id;
+
+    if (!this.enabled) {
+      this.emit();
+      return;
+    }
+
+    const nextDeckId: 0 | 1 = this.activeDeck === 0 ? 1 : 0;
+    const nextDeck = this.ensureDeck(nextDeckId);
+    if (!nextDeck) return;
+
+    nextDeck.src = track.url;
+    // Start slightly into upbeat tracks only if replaying? No, always start cleanly from 0 for real musical phrasing
+    nextDeck.currentTime = 0;
+    nextDeck.volume = 0;
+    this.deckVolumes[nextDeckId] = 0;
+
+    void nextDeck.play().catch(() => {
+      // autoplay blocked
+    });
+
+    this.activeDeck = nextDeckId;
+    this.animateVolumes(nextDeckId, this.getTargetVolume(), 0);
+    this.emit();
+  }
+
+  private fadeOutAll() {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const target: [number, number] = [0, 0];
+    this.runFade(target, () => {
+      this.decks.forEach((d) => {
+        if (d) d.pause();
+      });
+    });
+  }
+
+  private animateVolumes(activeId: 0 | 1, activeTarget: number, otherTarget: number) {
+    const targets: [number, number] = activeId === 0 ? [activeTarget, otherTarget] : [otherTarget, activeTarget];
+    this.runFade(targets, () => {
+      const inactiveId: 0 | 1 = activeId === 0 ? 1 : 0;
+      const inactive = this.decks[inactiveId];
+      if (inactive && otherTarget === 0) {
+        inactive.pause();
+      }
+    });
+  }
+
+  private runFade(targets: [number, number], onDone?: () => void) {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const steps = 16;
+    const stepMs = 85; // ~1.36s silky crossfade
+    const starts: [number, number] = [this.deckVolumes[0], this.deckVolumes[1]];
+    let count = 0;
+    this.fadeTimer = window.setInterval(() => {
+      count += 1;
+      const p = Math.min(1, count / steps);
+      // Equal-power-feeling smooth curve
+      const ease = p * p * (3 - 2 * p);
+      for (const id of [0, 1] as const) {
+        const vol = starts[id] + (targets[id] - starts[id]) * ease;
+        this.deckVolumes[id] = Math.max(0, Math.min(1, vol));
+        const deck = this.decks[id];
+        if (deck) deck.volume = this.deckVolumes[id];
+      }
+      if (p >= 1) {
+        if (this.fadeTimer !== null) {
+          window.clearInterval(this.fadeTimer);
+          this.fadeTimer = null;
+        }
+        onDone?.();
+      }
+    }, stepMs);
+  }
+
+  public dispose() {
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    this.decks.forEach((d) => {
+      if (d) {
+        d.pause();
+        d.src = '';
+      }
+    });
+    this.decks = [null, null];
+  }
+}

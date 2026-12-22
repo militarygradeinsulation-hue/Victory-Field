@@ -1,0 +1,2125 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatedIntroSplash } from './components/AnimatedIntroSplash';
+import { BottomDock } from './components/BottomDock';
+import { BroadcastTicker } from './components/BroadcastTicker';
+import { FranchiseStudioModal, type StudioTab } from './components/FranchiseStudioModal';
+import { KidsGameHud } from './components/KidsGameHud';
+import { CareerHub, type CareerResult } from './components/CareerHub';
+import { CAREER, PERK_MAX, loadCareer, saveCareer, xpLevel, type CareerLevel, type CareerSave, type PerkId } from './data/careerData';
+import { LiveBusinessHud } from './components/LiveBusinessHud';
+import { LiveOpsBanner } from './components/LiveOpsBanner';
+import { NeighborhoodMapPanel } from './components/NeighborhoodMapPanel';
+import { OwnerHubDrawer } from './components/OwnerHubDrawer';
+import { ReviewAndGuideModal } from './components/ReviewAndGuideModal';
+import { ScenarioModal } from './components/ScenarioModal';
+import { StoryIntroOverlay } from './components/StoryIntroOverlay';
+import { TopHud } from './components/TopHud';
+import { VenueDrawer } from './components/VenueDrawer';
+import { VictoryField2DBallpark } from './components/VictoryField2DBallpark';
+import {
+  createInitialFranchiseState,
+  estimateProjectedDemand,
+  formatMoney,
+  loadFranchiseState,
+  saveFranchiseState,
+  simulateGameDay,
+  tickLiveStands,
+} from './data/franchiseData';
+import {
+  INITIAL_CHALLENGES,
+  WEATHER_META,
+  computeBaseTraffic,
+  computeDailyBusinessPulse,
+  formatGameClock,
+  generateRandomBottleneck,
+  getDayPeriodLabel,
+  getMonthLabelForDay,
+  getSeasonForDay,
+  pickSeasonalWeather,
+  type LossIssueItem,
+} from './data/liveEvents';
+import {
+  INITIAL_ACADEMY_LESSONS,
+  INITIAL_ENTERTAINERS,
+  SEASON_SCHEDULE_2026,
+  computeBoardConfidence,
+  type AcademyLesson,
+  type DecisionTrailEntry,
+  type EntertainerAct,
+} from './data/indySchedule';
+import { pickNextScenario, type OpeningMandate } from './data/scenarioData';
+import { VictoryFieldEngine } from './engine/VictoryFieldEngine';
+import {
+  BallparkCommentator,
+  type CommentaryLine,
+  type CommentatorPersona,
+  type VoiceEngineStatus,
+  type VoiceStylePreset,
+} from './engine/commentator';
+import { BALLPARK_PLAYLIST } from './engine/musicDirector';
+import type {
+  ChallengeItem,
+  FranchiseState,
+  LiveOpsCrisis,
+  SavedAnalyticsView,
+  ScenarioChoice,
+  ScenarioExportPayload,
+  ScoreHistoryEntry,
+  StoryScenario,
+} from './types/franchise';
+import type {
+  CameraFollowStyle,
+  CameraPresetId,
+  CartItem,
+  GameSnapshot,
+  InteractiveHitEvent,
+  KidGameState,
+  VenueDrawerTab,
+  WeatherMode,
+} from './types/stadium';
+
+const STORAGE_KEY = 'victory-field-cart-v1';
+const CHALLENGES_KEY = 'victory-field-challenges-v1';
+const SCORES_KEY = 'victory-field-scores-v1';
+const TRAIL_KEY = 'vf-decision-trail-v1';
+const ENTERTAINERS_KEY = 'vf-entertainers-v1';
+const LESSONS_KEY = 'vf-academy-lessons-v1';
+const LESSONS_DONE_KEY = 'vf-academy-done-v1';
+
+const INITIAL_GAME: GameSnapshot = {
+  inning: 6,
+  isTop: false,
+  homeScore: 4,
+  awayScore: 3,
+  balls: 1,
+  strikes: 2,
+  outs: 1,
+  bases: [true, false, false],
+  lastCall: 'Play Ball — Bottom of the 6th at Victory Field',
+  pitchCount: 74,
+  crowdMood: 'Energized',
+};
+
+export default function App() {
+  const mountRef = useRef<HTMLDivElement | null>(null);
+  const engineRef = useRef<VictoryFieldEngine | null>(null);
+  const weatherRef = useRef<WeatherMode>('clear');
+
+  const [game, setGame] = useState<GameSnapshot>(INITIAL_GAME);
+  const [franchise, setFranchise] = useState<FranchiseState>(() => loadFranchiseState());
+  const franchiseRef = useRef<FranchiseState>(franchise);
+  const [ownerOpen, setOwnerOpen] = useState<boolean>(false);
+  const [autoSim, setAutoSim] = useState<boolean>(false);
+  const [splashOpen, setSplashOpen] = useState<boolean>(true);
+  const [introOpen, setIntroOpen] = useState<boolean>(() => !franchise.introSeen);
+  const [activeScenario, setActiveScenario] = useState<StoryScenario | null>(null);
+  const [celebrationPulse, setCelebrationPulse] = useState<number>(0);
+
+  const [careerOpen, setCareerOpen] = useState(false);
+  const [careerSave, setCareerSave] = useState<CareerSave>(() => loadCareer());
+  const [careerResult, setCareerResult] = useState<CareerResult | null>(null);
+  const careerLevelRef = useRef<CareerLevel | null>(null);
+  const updateCareer = useCallback((fn: (s: CareerSave) => CareerSave) => {
+    setCareerSave((prev) => {
+      const next = fn(prev);
+      saveCareer(next);
+      return next;
+    });
+  }, []);
+  const [kidGame, setKidGame] = useState<KidGameState>({
+    active: false,
+    mode: 'derby',
+    difficulty: 'easy',
+    aim: 'cf',
+    phase: 'ready',
+    score: 0,
+    bestScore: 0,
+    homeRuns: 0,
+    hits: 0,
+    streak: 0,
+    stars: 0,
+    pitchesLeft: 10,
+    totalPitches: 10,
+    inning: 1,
+    totalInnings: 3,
+    homeScore: 0,
+    awayScore: 0,
+    outs: 0,
+    strikes: 0,
+    balls: 0,
+    bases: [false, false, false],
+    pitchKind: 'Fastball',
+    timingProgress: 0,
+    sweetStart: 0.56,
+    sweetEnd: 0.96,
+    lastBanner: 'Tap field or Space to pitch!',
+    lastDistanceFt: 0,
+    lastExitVeloMph: 0,
+    lastPoints: 0,
+    hitTargetBonus: false,
+    paused: false,
+  });
+  const kidGameRef = useRef<KidGameState>(kidGame);
+  useEffect(() => {
+    kidGameRef.current = kidGame;
+  }, [kidGame]);
+  const [activePreset, setActivePreset] = useState<CameraPresetId>('aerial');
+  const [hourOfDay, setHourOfDay] = useState<number>(15.25);
+  const [weather, setWeather] = useState<WeatherMode>('clear');
+  const [playSpeed, setPlaySpeed] = useState<number>(1);
+  const [audioOn, setAudioOn] = useState<boolean>(false);
+  const [musicOn, setMusicOn] = useState<boolean>(false);
+  const [voiceOn, setVoiceOn] = useState<boolean>(false);
+  const [reducedMotion, setReducedMotion] = useState<boolean>(false);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
+  const [showDimensions, setShowDimensions] = useState<boolean>(false);
+  const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const [quality, setQuality] = useState<'sharp' | 'fast'>('sharp');
+  const [drawerTab, setDrawerTab] = useState<VenueDrawerTab>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [liveCrisis, setLiveCrisis] = useState<LiveOpsCrisis | null>(null);
+  const [opsHeatmapVisible, setOpsHeatmapVisible] = useState<boolean>(false);
+  const [followStyle, setFollowStyle] = useState<CameraFollowStyle>('broadcast');
+  const [mapOpen, setMapOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
+  const [studioOpen, setStudioOpen] = useState<boolean>(false);
+  const [studioTab, setStudioTab] = useState<StudioTab>('schedule');
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState<boolean>(false);
+  const [replayState, setReplayState] = useState<{ active: boolean; label?: string }>({ active: false });
+  const [replayUsed, setReplayUsed] = useState<boolean>(false);
+  const [trafficOffset, setTrafficOffset] = useState<number>(0);
+  const [sessionConcessionEarned, setSessionConcessionEarned] = useState<number>(0);
+  const [sessionLostCash, setSessionLostCash] = useState<number>(0);
+  const [webglError, setWebglError] = useState<boolean>(false);
+  const [caption, setCaption] = useState<CommentaryLine | null>(null);
+  const [voiceStatus, setVoiceStatus] = useState<VoiceEngineStatus>('muted');
+  const [voiceConfig, setVoiceConfig] = useState<{
+    personaVoices: Record<CommentatorPersona, string>;
+    stylePreset: VoiceStylePreset;
+  }>({
+    personaVoices: { pbp: 'Fenrir', analyst: 'Kore', hint: 'Zephyr' },
+    stylePreset: 'Warm Broadcaster',
+  });
+  const commentatorRef = useRef<BallparkCommentator | null>(null);
+  const lastCrisisAtRef = useRef<number>(0);
+  const lastWeatherShiftRef = useRef<number>(Date.now());
+  const hourRef = useRef<number>(hourOfDay);
+  const activeLossRateRef = useRef<number>(0);
+  const bottleneckTourIdxRef = useRef<number>(0);
+  const businessPulseIssuesRef = useRef<LossIssueItem[]>([]);
+
+  const [challenges, setChallenges] = useState<ChallengeItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(CHALLENGES_KEY);
+      return raw ? (JSON.parse(raw) as ChallengeItem[]) : INITIAL_CHALLENGES;
+    } catch {
+      return INITIAL_CHALLENGES;
+    }
+  });
+
+  const [scoreHistory, setScoreHistory] = useState<ScoreHistoryEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(SCORES_KEY);
+      return raw ? (JSON.parse(raw) as ScoreHistoryEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [cart, setCart] = useState<CartItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      return saved ? (JSON.parse(saved) as CartItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [decisionTrail, setDecisionTrail] = useState<DecisionTrailEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem(TRAIL_KEY);
+      return raw ? (JSON.parse(raw) as DecisionTrailEntry[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const [entertainers, setEntertainers] = useState<EntertainerAct[]>(() => {
+    try {
+      const raw = localStorage.getItem(ENTERTAINERS_KEY);
+      return raw ? (JSON.parse(raw) as EntertainerAct[]) : INITIAL_ENTERTAINERS;
+    } catch {
+      return INITIAL_ENTERTAINERS;
+    }
+  });
+
+  const [lessons, setLessons] = useState<AcademyLesson[]>(() => {
+    try {
+      const raw = localStorage.getItem(LESSONS_KEY);
+      return raw ? (JSON.parse(raw) as AcademyLesson[]) : INITIAL_ACADEMY_LESSONS;
+    } catch {
+      return INITIAL_ACADEMY_LESSONS;
+    }
+  });
+
+  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(LESSONS_DONE_KEY);
+      return raw ? (JSON.parse(raw) as string[]) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  // Initialize dual-booth commentator singleton (server-side human AI voice + natural fallback)
+  useEffect(() => {
+    const comm = new BallparkCommentator(
+      (line) => setCaption(line),
+      (status) => setVoiceStatus(status),
+    );
+    commentatorRef.current = comm;
+    setVoiceConfig(comm.getConfig());
+    comm.speak('Welcome to Victory Field in Indianapolis. Watch the clock and keep the stands humming!', 'pbp');
+    return () => comm.cancel();
+  }, []);
+
+  // Listen for Case A Google Maps quota / auth failures
+  useEffect(() => {
+    const onQuota = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  useEffect(() => {
+    weatherRef.current = weather;
+  }, [weather]);
+
+  useEffect(() => {
+    hourRef.current = hourOfDay;
+  }, [hourOfDay]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHALLENGES_KEY, JSON.stringify(challenges));
+    } catch {
+      // ignore
+    }
+  }, [challenges]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SCORES_KEY, JSON.stringify(scoreHistory));
+    } catch {
+      // ignore
+    }
+  }, [scoreHistory]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TRAIL_KEY, JSON.stringify(decisionTrail));
+    } catch {
+      // ignore
+    }
+  }, [decisionTrail]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ENTERTAINERS_KEY, JSON.stringify(entertainers));
+    } catch {
+      // ignore
+    }
+  }, [entertainers]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LESSONS_KEY, JSON.stringify(lessons));
+    } catch {
+      // ignore
+    }
+  }, [lessons]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LESSONS_DONE_KEY, JSON.stringify(completedLessonIds));
+    } catch {
+      // ignore
+    }
+  }, [completedLessonIds]);
+
+  const appendDecisionTrail = useCallback((entry: Omit<DecisionTrailEntry, 'id' | 'ts'>) => {
+    setDecisionTrail((prev) =>
+      [
+        {
+          ...entry,
+          id: `trail-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: new Date().toISOString(),
+        },
+        ...prev,
+      ].slice(0, 30),
+    );
+  }, []);
+
+  const bumpChallenge = useCallback((id: string, delta = 1, absoluteValue?: number) => {
+    setChallenges((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const nextProg = absoluteValue !== undefined ? Math.max(c.progress, absoluteValue) : c.progress + delta;
+        return { ...c, progress: Math.min(c.target, nextProg), completed: nextProg >= c.target };
+      }),
+    );
+  }, []);
+
+  useEffect(() => {
+    bumpChallenge('chal-fill-65', 0, franchise.fillPct);
+  }, [franchise.fillPct, bumpChallenge]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cart));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cart]);
+
+  useEffect(() => {
+    franchiseRef.current = franchise;
+    saveFranchiseState(franchise);
+    engineRef.current?.setAttendanceFill(franchise.fillPct / 100);
+    engineRef.current?.setConcourseHealth(franchise.liveStands ?? [], opsHeatmapVisible);
+  }, [franchise, opsHeatmapVisible]);
+
+  useEffect(() => {
+    engineRef.current?.setSuiteAmbience(ownerOpen);
+  }, [ownerOpen]);
+
+  useEffect(() => {
+    engineRef.current?.setFollowStyle(followStyle);
+  }, [followStyle]);
+
+  useEffect(() => {
+    engineRef.current?.setReducedMotion(reducedMotion);
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    engineRef.current?.setMusicEnabled(musicOn);
+  }, [musicOn]);
+
+  useEffect(() => {
+    commentatorRef.current?.setVoiceEnabled(voiceOn);
+  }, [voiceOn]);
+
+  const traffic = useMemo(() => {
+    const base = computeBaseTraffic(hourOfDay, weather);
+    const level = Math.max(0.2, Math.min(1.0, base.level + trafficOffset));
+    const delayMin = Math.round(level * 22);
+    const label =
+      level >= 0.82 ? 'Severe Gridlock' : level >= 0.6 ? 'Heavy Backup' : level >= 0.42 ? 'Moderate Slowdown' : 'Clear Roads';
+    return { ...base, level, delayMin, label };
+  }, [hourOfDay, weather, trafficOffset]);
+
+  useEffect(() => {
+    engineRef.current?.setTrafficLevel(traffic.level);
+  }, [traffic.level]);
+
+  useEffect(() => {
+    engineRef.current?.setConstructionActive(liveCrisis?.kind === 'construction');
+  }, [liveCrisis]);
+
+  const monthLabel = getMonthLabelForDay(franchise.day);
+
+  const businessPulse = useMemo(
+    () =>
+      computeDailyBusinessPulse(
+        franchise,
+        traffic,
+        weather,
+        liveCrisis,
+        sessionConcessionEarned,
+        sessionLostCash,
+      ),
+    [franchise, traffic, weather, liveCrisis, sessionConcessionEarned, sessionLostCash],
+  );
+
+  useEffect(() => {
+    activeLossRateRef.current = businessPulse.activeLossPerMin;
+    businessPulseIssuesRef.current = businessPulse.issues;
+  }, [businessPulse.activeLossPerMin, businessPulse.issues]);
+
+  const boardReport = useMemo(
+    () =>
+      computeBoardConfidence(
+        franchise.fillPct,
+        franchise.buzz,
+        franchise.reputation,
+        franchise.cash,
+        franchise.sponsors.filter((s) => s.active).length,
+        franchise.equitySoldPct,
+        businessPulse.activeLossPerMin,
+      ),
+    [
+      franchise.fillPct,
+      franchise.buzz,
+      franchise.reputation,
+      franchise.cash,
+      franchise.sponsors,
+      franchise.equitySoldPct,
+      businessPulse.activeLossPerMin,
+    ],
+  );
+
+  const clockText = formatGameClock(hourOfDay);
+  const dayPeriodLabel = getDayPeriodLabel(hourOfDay);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 3000);
+  }, []);
+
+  const handleRunGameDay = useCallback(() => {
+    const { next, summary, triggeredEventEffect, isNewSellout } = simulateGameDay(
+      franchiseRef.current,
+      weatherRef.current,
+    );
+    franchiseRef.current = next;
+    setFranchise(next);
+    setSessionConcessionEarned(0);
+    setSessionLostCash(0);
+    engineRef.current?.setAttendanceFill(next.fillPct / 100);
+    if (triggeredEventEffect) {
+      engineRef.current?.triggerEventCelebration(triggeredEventEffect);
+      if (triggeredEventEffect === 'fireworks') setHourOfDay(21.2);
+    } else if (summary.won) {
+      engineRef.current?.triggerWave();
+    }
+    engineRef.current?.playPurchaseChime();
+    showToast(
+      isNewSellout
+        ? `SELLOUT! ${summary.ticketsSold.toLocaleString()} fans packed Victory Field!`
+        : `Day ${summary.day}: ${summary.ticketsSold.toLocaleString()} fans (${summary.fillPct}%) · Net ${formatMoney(summary.net)}`,
+    );
+
+    const nextScn = pickNextScenario(next);
+    if (nextScn && !autoSim) {
+      window.setTimeout(() => {
+        setActiveScenario((cur) => cur ?? nextScn);
+      }, 650);
+    }
+  }, [showToast, autoSim]);
+
+  useEffect(() => {
+    if (!autoSim || kidGame.active) return;
+    const timer = window.setInterval(() => {
+      handleRunGameDay();
+    }, 2800);
+    return () => window.clearInterval(timer);
+  }, [autoSim, kidGame.active, handleRunGameDay]);
+
+  // Always-ticking Game Clock + Natural Rush-Hour Progression
+  useEffect(() => {
+    if (splashOpen || introOpen || activeScenario || playSpeed === 0 || kidGame.paused) return;
+    const timer = window.setInterval(() => {
+      setHourOfDay((prev) => {
+        const next = (prev + 0.045 * Math.max(0.5, playSpeed)) % 24;
+        engineRef.current?.setHourOfDay(next);
+        return next;
+      });
+      setTrafficOffset((off) => (Math.abs(off) < 0.02 ? 0 : off * 0.92));
+    }, 2400);
+    return () => window.clearInterval(timer);
+  }, [splashOpen, introOpen, activeScenario, playSpeed, kidGame.paused]);
+
+  // Natural Season-Based Weather Scheduler (slow, gradual shifts ~2.7 min apart)
+  useEffect(() => {
+    if (splashOpen || introOpen || activeScenario || playSpeed === 0) return;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      if (now - lastWeatherShiftRef.current < 160000) return;
+      lastWeatherShiftRef.current = now;
+      const curSeason = getSeasonForDay(franchiseRef.current.day);
+      const picked = pickSeasonalWeather(curSeason, weatherRef.current);
+      if (picked === weatherRef.current) return;
+      setWeather(picked);
+      engineRef.current?.setWeather(picked);
+      const meta = WEATHER_META[picked];
+      commentatorRef.current?.speak(
+        `${curSeason} weather update: ${meta.label}. Visibility ${meta.visibility}, road grip at ${Math.round(meta.roadFriction * 100)} percent.`,
+        'analyst',
+      );
+      showToast(`${curSeason} shift: ${meta.label} (${meta.frictionLabel})`);
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [splashOpen, introOpen, activeScenario, playSpeed, showToast]);
+
+  // Live in-game concourse inventory, queue, cash loss & random bottleneck scheduler
+  useEffect(() => {
+    if (splashOpen || introOpen || activeScenario || kidGame.active || playSpeed === 0) return;
+    const timer = window.setInterval(() => {
+      const res = tickLiveStands(franchiseRef.current, weatherRef.current);
+      const tickBleed = Math.min(480, Math.round(activeLossRateRef.current * 0.08));
+      setSessionConcessionEarned((v) => v + res.cashEarned);
+      if (tickBleed > 0) setSessionLostCash((v) => v + tickBleed);
+      setFranchise((prev) => ({
+        ...prev,
+        cash: Math.max(0, prev.cash + res.cashEarned - tickBleed),
+        buzz: Math.max(0, Math.min(100, prev.buzz + res.buzzDelta)),
+        mascotEnergy: Math.max(0, Math.min(100, (prev.mascotEnergy ?? 70) + res.mascotDelta)),
+        liveStands: res.stands,
+      }));
+      const now = Date.now();
+      if (!liveCrisis && now - lastCrisisAtRef.current > 26000) {
+        lastCrisisAtRef.current = now;
+        const crisis = generateRandomBottleneck(
+          franchiseRef.current,
+          hourRef.current,
+          weatherRef.current,
+        );
+        setLiveCrisis(crisis);
+        engineRef.current?.playWalkieAlert();
+        if (crisis.kind === 'traffic' || crisis.kind === 'construction') {
+          engineRef.current?.playTrafficHorn();
+          setTrafficOffset((v) => Math.min(0.45, v + 0.28));
+        } else if (crisis.kind === 'no_show' && crisis.standId) {
+          setFranchise((prev) => ({
+            ...prev,
+            liveStands: (prev.liveStands ?? []).map((s) =>
+              s.id === crisis.standId
+                ? { ...s, queueMin: Number(Math.min(14, s.queueMin + 2.4).toFixed(1)) }
+                : s,
+            ),
+          }));
+        } else if (crisis.kind === 'weather' && crisis.weatherEffect) {
+          setWeather(crisis.weatherEffect);
+          engineRef.current?.setWeather(crisis.weatherEffect);
+        }
+        commentatorRef.current?.speak(
+          `${crisis.title}. ${crisis.hint ?? crisis.prompt}`,
+          'analyst',
+          { priority: true },
+        );
+      }
+    }, 5500);
+    return () => window.clearInterval(timer);
+  }, [splashOpen, introOpen, activeScenario, kidGame.active, playSpeed, liveCrisis]);
+
+  // Countdown tick for active live concourse / traffic / weather crisis
+  useEffect(() => {
+    if (!liveCrisis) return;
+    const timer = window.setInterval(() => {
+      setLiveCrisis((prev) => {
+        if (!prev) return null;
+        if (prev.secondsLeft <= 1) {
+          engineRef.current?.playBoo();
+          setFranchise((f) => ({
+            ...f,
+            buzz: Math.max(0, f.buzz - 2),
+            mascotEnergy: Math.max(0, (f.mascotEnergy ?? 70) - 4),
+            news: [`Missed alert: ${prev.title} slowed the crowd.`, ...f.news].slice(0, 6),
+          }));
+          appendDecisionTrail({
+            day: franchiseRef.current.day,
+            category: 'crisis',
+            title: `Missed: ${prev.title}`,
+            chosenLabel: 'Let alert expire',
+            happened: 'Wait times climbed, fan buzz dipped -2, and mascot energy slipped -4 while active revenue leaked.',
+            alternativeLabel: `Quick Response (-${formatMoney(prev.quickCost)})`,
+            wouldHaveHappened: 'Would have cleared the bottleneck early, protected fan buzz (+2), and stopped the bleed sooner.',
+            businessLesson: 'In live venue operations, delayed fixes compound — small upfront response costs beat lingering brand damage.',
+            cashDelta: 0,
+            buzzDelta: -2,
+            boardDelta: -3,
+          });
+          commentatorRef.current?.speak(
+            `We missed ${prev.title}. Check the Office Ops panel to stabilize lines.`,
+            'hint',
+          );
+          return null;
+        }
+        return { ...prev, secondsLeft: prev.secondsLeft - 1 };
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [liveCrisis, appendDecisionTrail]);
+
+  useEffect(() => {
+    if (!mountRef.current) return;
+    let engine: VictoryFieldEngine | null = null;
+    try {
+      const created = new VictoryFieldEngine(mountRef.current, {
+        onGameUpdate: (snapshot) => setGame(snapshot),
+        onKidGameUpdate: (kg) => setKidGame(kg),
+        onPresetChanged: (id) => setActivePreset(id),
+        onAutoRotateChanged: (on) => setAutoRotate(on),
+        onCommentary: (text, persona, priority) => {
+          commentatorRef.current?.speak(text, persona ?? 'pbp', { priority });
+        },
+        onReplayChanged: (active, label) => {
+          setReplayState({ active, label });
+          if (active) {
+            setReplayUsed(true);
+            bumpChallenge('chal-replay', 1);
+          }
+        },
+        onHomeRunHit: () => {
+          setCelebrationPulse((p) => p + 1);
+          bumpChallenge('chal-first-hr', 1);
+        },
+        onContextLost: () => {
+          setWebglError(true);
+        },
+        onContextRestored: () => {
+          setWebglError(false);
+        },
+        onCareerFinished: ({ levelId, won, stars, objectives }) => {
+          const level = CAREER.find((l) => l.id === levelId);
+          if (!level) return;
+          setCareerSave((prev) => {
+            const best = prev.stars[levelId] ?? 0;
+            const newStars = Math.max(0, stars - best);
+            const xpGained = won ? Math.round(level.xp * (best === 0 ? 1 : 0.25) + newStars * 60) : 25;
+            const before = xpLevel(prev.xp);
+            const xp = prev.xp + xpGained;
+            const pointsGained = xpLevel(xp) - before;
+            const next = { ...prev, xp, points: prev.points + pointsGained, stars: { ...prev.stars, [levelId]: Math.max(best, stars) } };
+            saveCareer(next);
+            window.setTimeout(() => {
+              setCareerResult({ level, won, stars, objectives, xpGained, pointsGained });
+              setCareerOpen(true);
+            }, 2600);
+            return next;
+          });
+        },
+        onRoundFinished: (entry) => {
+          if (entry.mode === 'practice') return;
+          setScoreHistory((prev) =>
+            [
+              {
+                id: `score-${Date.now()}`,
+                mode: entry.mode,
+                difficulty: entry.difficulty,
+                score: entry.score,
+                homeRuns: entry.homeRuns,
+                hits: entry.hits,
+                dateIso: new Date().toISOString(),
+              },
+              ...prev,
+            ].slice(0, 25),
+          );
+        },
+        onBattingBoost: (buzzDelta, cashBonus, reason) => {
+          setFranchise((prev) => ({
+            ...prev,
+            cash: prev.cash + cashBonus,
+            buzz: Math.min(100, prev.buzz + buzzDelta),
+            reputation: Math.min(100, prev.reputation + (buzzDelta >= 6 ? 1 : 0)),
+            news: [`${reason} (+${buzzDelta} buzz, +${formatMoney(cashBonus)})`, ...prev.news].slice(0, 6),
+          }));
+        },
+        onInteractiveHit: (hit: InteractiveHitEvent) => {
+          if (hit.type === 'concessions') {
+            setOwnerOpen(false);
+            setDrawerTab('concessions');
+            created.setCameraPreset('concessions');
+            showToast(`Welcome to ${hit.name}`);
+          } else if (hit.type === 'store') {
+            setOwnerOpen(false);
+            setDrawerTab('store');
+            created.setCameraPreset('teamstore');
+            showToast(`Browsing ${hit.name}`);
+          } else if (hit.type === 'rowdie') {
+            showToast('Rowdie fires the T-Shirt Cannon!');
+          } else if (hit.type === 'dugout3b') {
+            created.setCameraPreset('dugout3b');
+            showToast('Indianapolis Indians Home Dugout');
+          } else if (hit.type === 'dugout1b') {
+            created.setCameraPreset('dugout1b');
+            showToast('Visiting Team Dugout');
+          } else if (hit.type === 'player') {
+            setAutoRotate(false);
+            showToast(`Viewing ${hit.name}`);
+          } else if (hit.type === 'seat') {
+            setAutoRotate(false);
+            showToast('Seated in the Victory Field bowl');
+          } else if (hit.type === 'field') {
+            setAutoRotate(false);
+            showToast('Standing on the Victory Field grass');
+          }
+        },
+      });
+      engine = created;
+      engineRef.current = created;
+      setWebglError(false);
+      created.setAttendanceFill(franchise.fillPct / 100);
+      created.setFollowStyle(followStyle);
+      created.setConcourseHealth(franchise.liveStands ?? [], opsHeatmapVisible);
+    } catch {
+      setWebglError(true);
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.code === 'KeyH') setDockCollapsed((c) => !c);
+      if (e.code === 'KeyO') {
+        setDrawerTab(null);
+        setOwnerOpen((v) => !v);
+      }
+      if (e.code === 'KeyB') {
+        setDrawerTab(null);
+        setOwnerOpen(false);
+        setAutoSim(false);
+        engineRef.current?.toggleKidGame();
+      }
+      if (e.code === 'KeyR') {
+        engineRef.current?.triggerInstantReplay();
+      }
+      if (e.code === 'KeyP') {
+        engineRef.current?.setKidPaused(!Boolean(kidGameRef.current.paused));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      engine?.dispose();
+      engineRef.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleSelectPreset = (id: CameraPresetId) => {
+    setActivePreset(id);
+    engineRef.current?.setCameraPreset(id);
+  };
+
+  const handleChangeHour = (h: number) => {
+    setHourOfDay(h);
+    engineRef.current?.setHourOfDay(h);
+  };
+
+  const handleChangeWeather = (w: WeatherMode) => {
+    setWeather(w);
+    engineRef.current?.setWeather(w);
+  };
+
+  const handleChangeSpeed = (s: number) => {
+    setPlaySpeed(s);
+    engineRef.current?.setPlaySpeed(s);
+  };
+
+  const handleToggleAudio = () => {
+    const next = !audioOn;
+    setAudioOn(next);
+    engineRef.current?.setAudioEnabled(next);
+  };
+
+  const handleAddToCart = (item: Omit<CartItem, 'quantity'>) => {
+    setCart((prev) => {
+      const idx = prev.findIndex((x) => x.id === item.id && x.variant === item.variant);
+      if (idx >= 0) {
+        const copy = [...prev];
+        copy[idx] = { ...copy[idx], quantity: copy[idx].quantity + 1 };
+        return copy;
+      }
+      return [...prev, { ...item, quantity: 1 }];
+    });
+    engineRef.current?.playPurchaseChime();
+    showToast(`Added ${item.name} to tray`);
+  };
+
+  const handleUpdateQty = (id: string, variant: string | undefined, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((i) => (i.id === id && i.variant === variant ? { ...i, quantity: i.quantity + delta } : i))
+        .filter((i) => i.quantity > 0),
+    );
+  };
+
+  const handleCheckout = (pickupLocation: string) => {
+    const saleTotal = Math.round(cart.reduce((s, i) => s + i.price * i.quantity, 0));
+    setCart([]);
+    if (saleTotal > 0) {
+      setFranchise((prev) => ({
+        ...prev,
+        cash: prev.cash + saleTotal * 25,
+        buzz: Math.min(100, prev.buzz + 1),
+      }));
+    }
+    engineRef.current?.playOrganCharge();
+    showToast(`Order ready at ${pickupLocation}`);
+  };
+
+  // --- Franchise Owner Actions ---
+  const handleHireOrUpgradeStaff = (staffId: string) => {
+    setFranchise((prev) => {
+      const target = prev.staff.find((s) => s.id === staffId);
+      if (!target || target.level >= target.maxLevel) return prev;
+      const cost = target.hired ? target.upgradeCost * target.level : target.hireCost;
+      if (prev.cash < cost) return prev;
+      engineRef.current?.playPurchaseChime();
+      showToast(target.hired ? `Promoted ${target.role} to Lv ${target.level + 1}!` : `Hired ${target.name} (${target.role})!`);
+      return {
+        ...prev,
+        cash: prev.cash - cost,
+        reputation: Math.min(100, prev.reputation + 2),
+        buzz: Math.min(100, prev.buzz + (target.dept === 'marketing' || target.dept === 'events' ? 4 : 1)),
+        staff: prev.staff.map((s) =>
+          s.id === staffId ? { ...s, hired: true, level: s.level + 1 } : s,
+        ),
+        news: [
+          target.hired
+            ? `Promoted ${target.name} (${target.role}) to Level ${target.level + 1}.`
+            : `Hired ${target.name} as ${target.role}!`,
+          ...prev.news,
+        ].slice(0, 6),
+      };
+    });
+  };
+
+  const handleLaunchCampaign = (campaignId: string) => {
+    setFranchise((prev) => {
+      const camp = prev.campaigns.find((c) => c.id === campaignId);
+      if (!camp || camp.remainingDays > 0 || prev.cash < camp.cost) return prev;
+      engineRef.current?.playPurchaseChime();
+      showToast(`Launched ${camp.name} (+${camp.buzzBoost} buzz)!`);
+      return {
+        ...prev,
+        cash: prev.cash - camp.cost,
+        buzz: Math.min(100, prev.buzz + camp.buzzBoost),
+        campaigns: prev.campaigns.map((c) =>
+          c.id === campaignId ? { ...c, remainingDays: c.durationDays } : c,
+        ),
+        news: [`Launched ${camp.name} for ${camp.durationDays} games.`, ...prev.news].slice(0, 6),
+      };
+    });
+  };
+
+  const handleBookEvent = (eventId: string) => {
+    setFranchise((prev) => {
+      const evt = prev.events.find((e) => e.id === eventId);
+      if (!evt || prev.pendingEventId || prev.cash < evt.cost) return prev;
+      engineRef.current?.playOrganCharge();
+      showToast(`Booked ${evt.name} for Game Day ${prev.day}!`);
+      return {
+        ...prev,
+        cash: prev.cash - evt.cost,
+        buzz: Math.min(100, prev.buzz + Math.round(evt.buzzBoost * 0.5)),
+        pendingEventId: evt.id,
+        news: [`Booked ${evt.name} — fans are buzzing!`, ...prev.news].slice(0, 6),
+      };
+    });
+  };
+
+  const handleSignSponsor = (sponsorId: string) => {
+    const prev = franchiseRef.current;
+    const sp = prev.sponsors.find((s) => s.id === sponsorId);
+    if (!sp || sp.active) return;
+    if (prev.fillPct < sp.minFillPct || prev.reputation < sp.minRep) return;
+    engineRef.current?.playOrganCharge();
+    showToast(`Signed ${sp.name} (+${formatMoney(sp.signingBonus)} bonus)!`);
+    const next: FranchiseState = {
+      ...prev,
+      cash: prev.cash + sp.signingBonus,
+      reputation: Math.min(100, prev.reputation + 3),
+      sponsors: prev.sponsors.map((s) => (s.id === sponsorId ? { ...s, active: true } : s)),
+      news: [`New ${sp.tier} sponsor: ${sp.name} (${formatMoney(sp.payoutPerGame)}/game)!`, ...prev.news].slice(0, 6),
+    };
+    franchiseRef.current = next;
+    setFranchise(next);
+    appendDecisionTrail({
+      day: prev.day,
+      category: 'sponsor',
+      title: `Sponsor Deal: ${sp.name}`,
+      chosenLabel: `Sign ${sp.tier} partner (+${formatMoney(sp.signingBonus)})`,
+      happened: `Added ${formatMoney(sp.signingBonus)} cash immediately, +${formatMoney(sp.payoutPerGame)}/game recurring revenue, and +3 reputation.`,
+      alternativeLabel: 'Wait for higher seat fill',
+      wouldHaveHappened: 'Would have missed guaranteed per-game income while keeping cash cushion tighter during slow weekday crowds.',
+      businessLesson: 'Recurring sponsorship revenue smooths volatile game-day attendance and makes investors more confident.',
+      cashDelta: sp.signingBonus,
+      buzzDelta: 0,
+      boardDelta: 5,
+    });
+  };
+
+  const handleAcceptInvestor = (investorId: string) => {
+    const prev = franchiseRef.current;
+    const inv = prev.investors.find((i) => i.id === investorId);
+    if (!inv || inv.accepted) return;
+    if (prev.reputation < inv.minRep || prev.fillPct < inv.minFillPct) return;
+    engineRef.current?.playOrganCharge();
+    showToast(`${inv.firm} invested ${formatMoney(inv.investment)}!`);
+    const next: FranchiseState = {
+      ...prev,
+      cash: prev.cash + inv.investment,
+      equitySoldPct: prev.equitySoldPct + inv.equityPct,
+      reputation: Math.min(100, prev.reputation + 4),
+      investors: prev.investors.map((i) => (i.id === investorId ? { ...i, accepted: true } : i)),
+      news: [`${inv.firm} joined ownership with ${formatMoney(inv.investment)}.`, ...prev.news].slice(0, 6),
+    };
+    franchiseRef.current = next;
+    setFranchise(next);
+    appendDecisionTrail({
+      day: prev.day,
+      category: 'investor',
+      title: `Capital Raise: ${inv.firm}`,
+      chosenLabel: `Accept ${formatMoney(inv.investment)} for ${inv.equityPct}% equity`,
+      happened: `Cash surged +${formatMoney(inv.investment)} and reputation grew +4, bringing equity sold to ${next.equitySoldPct}%.`,
+      alternativeLabel: 'Self-fund through operations',
+      wouldHaveHappened: 'Would have preserved 100% of current ownership stake, though major upgrades and entertainers would take longer.',
+      businessLesson: 'Raising capital accelerates growth, but dilution reduces long-term control — invest raised cash in high-ROI assets.',
+      cashDelta: inv.investment,
+      buzzDelta: 0,
+      boardDelta: 3,
+    });
+  };
+
+  const handleBuyUpgrade = (upgradeId: string) => {
+    setFranchise((prev) => {
+      const up = prev.upgrades.find((u) => u.id === upgradeId);
+      if (!up || up.purchased || prev.cash < up.cost) return prev;
+      engineRef.current?.triggerEventCelebration('wave');
+      showToast(`Built ${up.name} at Victory Field!`);
+      return {
+        ...prev,
+        cash: prev.cash - up.cost,
+        reputation: Math.min(100, prev.reputation + up.repBoost),
+        buzz: Math.min(100, prev.buzz + up.buzzBaseBoost),
+        upgrades: prev.upgrades.map((u) => (u.id === upgradeId ? { ...u, purchased: true } : u)),
+        news: [`Completed upgrade: ${up.name}!`, ...prev.news].slice(0, 6),
+      };
+    });
+  };
+
+  const handleReallocateShift = (standId: string, delta: number) => {
+    setFranchise((prev) => {
+      const target = (prev.liveStands ?? []).find((s) => s.id === standId);
+      if (!target) return prev;
+      if (delta > 0 && (prev.spareShifts <= 0 || target.staffAssigned >= 4)) return prev;
+      if (delta < 0 && target.staffAssigned <= 0) return prev;
+      const nextStands = prev.liveStands.map((s) =>
+        s.id === standId
+          ? {
+              ...s,
+              staffAssigned: s.staffAssigned + delta,
+              queueMin: Number(Math.max(1.2, s.queueMin - delta * 1.4).toFixed(1)),
+            }
+          : s,
+      );
+      return {
+        ...prev,
+        spareShifts: prev.spareShifts - delta,
+        liveStands: nextStands,
+      };
+    });
+    engineRef.current?.playPurchaseChime();
+  };
+
+  const handleRestockStand = (standId: string, amountPct: number, cost: number) => {
+    setFranchise((prev) => {
+      if (prev.cash < cost) return prev;
+      const nextStands = (prev.liveStands ?? []).map((s) =>
+        s.id === standId
+          ? {
+              ...s,
+              inventoryPct: Math.min(100, s.inventoryPct + amountPct),
+              queueMin: Number(Math.max(1.4, s.queueMin - 0.8).toFixed(1)),
+            }
+          : s,
+      );
+      return {
+        ...prev,
+        cash: prev.cash - cost,
+        buzz: Math.min(100, prev.buzz + 1),
+        liveStands: nextStands,
+      };
+    });
+    engineRef.current?.playPurchaseChime();
+    showToast('Restock cart dispatched to concourse!');
+  };
+
+  const handleResolveCrisis = (mode: 'quick' | 'full') => {
+    if (!liveCrisis) return;
+    const cost = mode === 'full' ? liveCrisis.fullCost : liveCrisis.quickCost;
+    const invBoost = mode === 'full' ? 68 : 38;
+    const qDrop = mode === 'full' ? 4.2 : 2.2;
+    const prev = franchiseRef.current;
+    if (prev.cash < cost) return;
+
+    const nextStands = (prev.liveStands ?? []).map((s) =>
+      s.id === liveCrisis.standId
+        ? {
+            ...s,
+            inventoryPct: Math.min(100, s.inventoryPct + invBoost),
+            queueMin: Number(Math.max(1.5, s.queueMin - qDrop).toFixed(1)),
+          }
+        : s,
+    );
+    const updated: FranchiseState = {
+      ...prev,
+      cash: prev.cash - cost,
+      buzz: Math.min(100, prev.buzz + (mode === 'full' ? 3 : 2)),
+      mascotEnergy: Math.min(100, (prev.mascotEnergy ?? 70) + 6),
+      liveStands: nextStands,
+      news: [`Resolved ${liveCrisis.title} (${mode === 'full' ? 'Full Blitz' : 'Quick'}).`, ...prev.news].slice(0, 6),
+    };
+    if (liveCrisis.trafficDelta) {
+      setTrafficOffset((v) => Math.max(-0.25, v + (liveCrisis.trafficDelta ?? 0)));
+    }
+    if (liveCrisis.kind === 'weather') {
+      bumpChallenge('chal-weather-ops', 1);
+    }
+    bumpChallenge('chal-resolve-3', 1);
+    franchiseRef.current = updated;
+    setFranchise(updated);
+    const resolvedTitle = liveCrisis.title;
+    const altCost = mode === 'full' ? liveCrisis.quickCost : liveCrisis.fullCost;
+    appendDecisionTrail({
+      day: prev.day,
+      category: 'crisis',
+      title: `Resolved: ${resolvedTitle}`,
+      chosenLabel: mode === 'full' ? `Full Blitz (-${formatMoney(cost)})` : `Quick Fix (-${formatMoney(cost)})`,
+      happened:
+        mode === 'full'
+          ? 'Restored stock heavily (+68%), cut queues sharply (-4.2 min), and boosted buzz +3.'
+          : 'Stabilized inventory (+38%), trimmed queues (-2.2 min), and protected fan buzz (+2) at lower cost.',
+      alternativeLabel:
+        mode === 'full'
+          ? `Quick Fix (-${formatMoney(altCost)})`
+          : `Full Blitz (-${formatMoney(altCost)})`,
+      wouldHaveHappened:
+        mode === 'full'
+          ? `Would have saved ${formatMoney(Math.max(0, cost - altCost))} cash upfront, though lines would refill slower.`
+          : `Would have spent ${formatMoney(Math.max(0, altCost - cost))} more to maximize stand capacity and add extra buzz.`,
+      businessLesson:
+        'Operational triage matches fix size to demand — overspending hurts cash reserve, while under-fixing prolongs line friction.',
+      cashDelta: -cost,
+      buzzDelta: mode === 'full' ? 3 : 2,
+      boardDelta: mode === 'full' ? 3 : 2,
+    });
+    setLiveCrisis(null);
+    engineRef.current?.playPurchaseChime();
+    commentatorRef.current?.speak(
+      `Nice move resolving ${resolvedTitle}. Next tip: check your ticket price and reserve shifts.`,
+      'hint',
+    );
+    showToast(`Handled ${resolvedTitle} — fans kept happy!`);
+  };
+
+  const handleCrisisAssignShift = () => {
+    if (!liveCrisis?.standId || franchiseRef.current.spareShifts <= 0) return;
+    handleReallocateShift(liveCrisis.standId, 1);
+    bumpChallenge('chal-resolve-3', 1);
+    const resolvedName = liveCrisis.standName ?? 'stand';
+    setLiveCrisis(null);
+    commentatorRef.current?.speak(`Reserve shift deployed to ${resolvedName}. Lines are moving again!`, 'hint');
+    showToast(`Shifted reserve crew to ${resolvedName}!`);
+  };
+
+  const handleExportScenario = () => {
+    const payload: ScenarioExportPayload = {
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      gameClockHour: hourOfDay,
+      weather,
+      traffic,
+      activeCrisis: liveCrisis,
+      franchise: franchiseRef.current,
+      challenges,
+      scoreHistory,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `victory-field-day-${franchiseRef.current.day}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Exported scenario snapshot to JSON!');
+  };
+
+  const handleImportScenario = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as Partial<ScenarioExportPayload>;
+      if (parsed.version !== 1 || !parsed.franchise) {
+        showToast('Invalid scenario JSON file.');
+        return;
+      }
+      franchiseRef.current = parsed.franchise;
+      setFranchise(parsed.franchise);
+      if (typeof parsed.gameClockHour === 'number') {
+        setHourOfDay(parsed.gameClockHour);
+        engineRef.current?.setHourOfDay(parsed.gameClockHour);
+      }
+      if (parsed.weather && parsed.weather in WEATHER_META) {
+        const w = parsed.weather as WeatherMode;
+        setWeather(w);
+        engineRef.current?.setWeather(w);
+      }
+      if (parsed.activeCrisis !== undefined) setLiveCrisis(parsed.activeCrisis);
+      if (Array.isArray(parsed.challenges)) setChallenges(parsed.challenges);
+      if (Array.isArray(parsed.scoreHistory)) setScoreHistory(parsed.scoreHistory);
+      showToast(`Loaded scenario: Day ${parsed.franchise.day} at ${formatGameClock(parsed.gameClockHour ?? hourOfDay)}`);
+    } catch {
+      showToast('Could not parse scenario JSON file.');
+    }
+  };
+
+  const handleTriggerMascotSurge = () => {
+    if ((franchiseRef.current.mascotEnergy ?? 0) < 55) return;
+    setFranchise((prev) => ({
+      ...prev,
+      mascotEnergy: Math.max(10, (prev.mascotEnergy ?? 70) - 55),
+      buzz: Math.min(100, prev.buzz + 5),
+      news: ['Rowdie fired up Victory Field with a full-bowl hype wave!', ...prev.news].slice(0, 6),
+    }));
+    engineRef.current?.celebrateWithRowdie();
+    engineRef.current?.triggerWave();
+    showToast('Rowdie unleashed a Ballpark Hype Wave (+5 Buzz)!');
+  };
+
+  const handleSaveAnalyticsView = (view: Omit<SavedAnalyticsView, 'id'>) => {
+    setFranchise((prev) => ({
+      ...prev,
+      savedViews: [...(prev.savedViews ?? []), { ...view, id: `view-${Date.now()}` }].slice(-6),
+    }));
+    engineRef.current?.playPurchaseChime();
+    showToast(`Saved view preset: ${view.name}`);
+  };
+
+  const handleResetFranchise = () => {
+    setAutoSim(false);
+    setActiveScenario(null);
+    setLiveCrisis(null);
+    setSessionConcessionEarned(0);
+    setSessionLostCash(0);
+    const fresh = createInitialFranchiseState();
+    franchiseRef.current = fresh;
+    setFranchise(fresh);
+    setIntroOpen(true);
+    engineRef.current?.setAttendanceFill(fresh.fillPct / 100);
+    showToast('Started a fresh franchise at Victory Field.');
+  };
+
+  const handleSelectOpeningMandate = (mandate: OpeningMandate) => {
+    const prev = franchiseRef.current;
+    const isReplay = prev.introSeen;
+    let next: FranchiseState = {
+      ...prev,
+      introSeen: true,
+    };
+    if (!isReplay) {
+      const nextMods = mandate.modifier
+        ? [{ ...mandate.modifier, id: `mandate-${mandate.id}` }, ...(prev.activeModifiers ?? [])]
+        : prev.activeModifiers ?? [];
+      next = {
+        ...next,
+        cash: prev.cash + mandate.cashDelta,
+        buzz: Math.max(0, Math.min(100, prev.buzz + mandate.buzzDelta)),
+        reputation: Math.max(15, Math.min(100, prev.reputation + mandate.repDelta)),
+        ticketPrice: mandate.ticketPrice,
+        activeModifiers: nextMods,
+        news: [mandate.newsLine, ...prev.news].slice(0, 6),
+      };
+      const proj = estimateProjectedDemand(next, weatherRef.current);
+      next.ticketsSold = proj.seats;
+      next.fillPct = proj.fillPct;
+    }
+    franchiseRef.current = next;
+    setFranchise(next);
+    setIntroOpen(false);
+    setOwnerOpen(true);
+    if (!isReplay) {
+      appendDecisionTrail({
+        day: next.day,
+        category: 'pricing',
+        title: `Opening Mandate: ${mandate.label}`,
+        chosenLabel: `${mandate.label} ($${mandate.ticketPrice} tickets)`,
+        happened: `Set Opening Day ticket price to $${mandate.ticketPrice}, shifting cash ${formatMoney(mandate.cashDelta)}, buzz ${mandate.buzzDelta >= 0 ? '+' : ''}${mandate.buzzDelta}, and projected seat fill to ${next.fillPct}%.`,
+        alternativeLabel: 'Hold conservative baseline pricing',
+        wouldHaveHappened: 'Would have kept initial cash reserve flat without the early buzz swing or ticket-volume strategy.',
+        businessLesson: 'Your opening mandate signals positioning to fans and investors — volume drives concessions while premium pricing boosts margin.',
+        cashDelta: mandate.cashDelta,
+        buzzDelta: mandate.buzzDelta,
+        boardDelta: mandate.repDelta,
+      });
+    }
+    engineRef.current?.setAttendanceFill(next.fillPct / 100);
+    engineRef.current?.triggerEventCelebration(mandate.effect);
+    if (mandate.effect === 'fireworks') setHourOfDay(21.2);
+    showToast(isReplay ? 'Back at the Owner’s Desk!' : mandate.newsLine);
+  };
+
+  const handleSkipIntro = () => {
+    const prev = franchiseRef.current;
+    if (!prev.introSeen) {
+      const next = { ...prev, introSeen: true };
+      franchiseRef.current = next;
+      setFranchise(next);
+    }
+    setIntroOpen(false);
+  };
+
+  const handleResolveScenarioChoice = (scenarioId: string, choice: ScenarioChoice) => {
+    const prev = franchiseRef.current;
+    const nextMods = choice.modifier
+      ? [
+          ...(prev.activeModifiers ?? []),
+          { ...choice.modifier, id: `${scenarioId}-${choice.id}-${prev.day}` },
+        ]
+      : prev.activeModifiers ?? [];
+
+    const nextWeather = choice.weatherOverride ?? weatherRef.current;
+    if (choice.weatherOverride) {
+      setWeather(choice.weatherOverride);
+      engineRef.current?.setWeather(choice.weatherOverride);
+    }
+
+    const updated: FranchiseState = {
+      ...prev,
+      cash: prev.cash + (choice.cashDelta ?? 0),
+      buzz: Math.max(0, Math.min(100, prev.buzz + (choice.buzzDelta ?? 0))),
+      reputation: Math.max(15, Math.min(100, prev.reputation + (choice.repDelta ?? 0))),
+      ticketPrice: choice.ticketPriceOverride ?? prev.ticketPrice,
+      completedScenarioIds: Array.from(new Set([...(prev.completedScenarioIds ?? []), scenarioId])),
+      activeModifiers: nextMods,
+      storyDecisionsCount: (prev.storyDecisionsCount ?? 0) + 1,
+      news: [choice.outcomeLine || `Completed executive meeting (${choice.label}).`, ...prev.news].slice(0, 6),
+    };
+
+    const proj = estimateProjectedDemand(updated, nextWeather);
+    updated.ticketsSold = Math.max(updated.ticketsSold, proj.seats);
+    updated.fillPct = Math.round((updated.ticketsSold / updated.capacity) * 100);
+
+    const parentNode = activeScenario
+      ? Object.values(activeScenario.nodes).find((n) => n.choices.some((c) => c.id === choice.id))
+      : undefined;
+    const altChoice = parentNode?.choices.find((c) => c.id !== choice.id);
+    appendDecisionTrail({
+      day: prev.day,
+      category: 'scenario',
+      title: activeScenario?.title ?? 'Executive Decision',
+      chosenLabel: choice.label,
+      happened: choice.outcomeLine || `Applied cash ${formatMoney(choice.cashDelta ?? 0)}, buzz ${(choice.buzzDelta ?? 0) >= 0 ? '+' : ''}${choice.buzzDelta ?? 0}.`,
+      alternativeLabel: altChoice?.label ?? 'Defer decision',
+      wouldHaveHappened: altChoice
+        ? `${altChoice.label} (${altChoice.cashDelta ? formatMoney(altChoice.cashDelta) : '$0'} cash, ${(altChoice.buzzDelta ?? 0) >= 0 ? '+' : ''}${altChoice.buzzDelta ?? 0} buzz).`
+        : 'Would have kept current trajectory without changing modifiers.',
+      businessLesson: 'Every executive trade-off balances short-term cash, crowd demand, and long-term board confidence.',
+      cashDelta: choice.cashDelta ?? 0,
+      buzzDelta: choice.buzzDelta ?? 0,
+      boardDelta: choice.repDelta ?? 0,
+    });
+
+    franchiseRef.current = updated;
+    setFranchise(updated);
+    setActiveScenario(null);
+    engineRef.current?.setAttendanceFill(updated.fillPct / 100);
+    engineRef.current?.playOrganCharge();
+    showToast(choice.outcomeLine);
+
+    if (choice.effect === 'bat') {
+      setOwnerOpen(false);
+      setDrawerTab(null);
+      setAutoSim(false);
+      if (!audioOn) {
+        setAudioOn(true);
+        engineRef.current?.setAudioEnabled(true);
+      }
+      engineRef.current?.startKidGame(kidGame.difficulty);
+    } else if (choice.effect) {
+      engineRef.current?.triggerEventCelebration(choice.effect);
+      if (choice.effect === 'fireworks') setHourOfDay(21.2);
+    }
+  };
+
+  const handleFocusIssueIn3D = useCallback((issue: LossIssueItem, openMapIfTraffic = false) => {
+    if (issue.id.includes('construction') || /construction/i.test(issue.label)) {
+      engineRef.current?.focusOnBottleneckTarget('construction');
+    } else if (issue.category === 'Traffic') {
+      engineRef.current?.focusOnBottleneckTarget('traffic');
+      if (openMapIfTraffic) setMapOpen(true);
+    } else if (issue.category === 'Parking') {
+      engineRef.current?.focusOnBottleneckTarget('parking');
+    } else if (issue.category === 'Concessions' || issue.category === 'Merch') {
+      const stand = (franchiseRef.current.liveStands ?? []).find(
+        (s) => issue.id === `issue-${s.id}` || s.name === issue.label,
+      );
+      setOpsHeatmapVisible(true);
+      engineRef.current?.focusOnBottleneckTarget(
+        issue.category === 'Merch' ? 'merch' : 'concessions',
+        stand?.name,
+      );
+    } else if (issue.category === 'Entertainment') {
+      engineRef.current?.focusOnBottleneckTarget('entertainment');
+    } else {
+      engineRef.current?.focusOnBottleneckTarget('weather');
+    }
+  }, []);
+
+  const handleCycleNextIssue = useCallback(() => {
+    const list = businessPulse.issues;
+    if (list.length > 0) {
+      const idx = bottleneckTourIdxRef.current % list.length;
+      bottleneckTourIdxRef.current = idx + 1;
+      const issue = list[idx];
+      handleFocusIssueIn3D(issue, false);
+      showToast(`Following: ${issue.label} (${issue.detail})`);
+      return;
+    }
+    // Even with zero crises, let the user cycle live views (Traffic -> Parking -> Concessions)
+    const fallback: ('traffic' | 'parking' | 'concessions')[] = ['traffic', 'parking', 'concessions'];
+    const kind = fallback[bottleneckTourIdxRef.current % fallback.length];
+    bottleneckTourIdxRef.current += 1;
+    engineRef.current?.focusOnBottleneckTarget(kind);
+    showToast(`Checking live ${kind} flow`);
+  }, [businessPulse.issues, handleFocusIssueIn3D, showToast]);
+
+  // Auto-follow live bottlenecks smoothly when Cam: Issues or Cam: Director (Both) is selected
+  const activeCrisisId = liveCrisis?.id ?? null;
+  useEffect(() => {
+    if (followStyle !== 'bottlenecks' && followStyle !== 'tour') return;
+    if (introOpen || ownerOpen || drawerTab || mapOpen || guideOpen || activeScenario || kidGame.active) return;
+
+    const focusNow = () => {
+      const list = businessPulseIssuesRef.current;
+      if (liveCrisis) {
+        if (liveCrisis.kind === 'construction') {
+          engineRef.current?.focusOnBottleneckTarget('construction');
+          return;
+        }
+        if (liveCrisis.kind === 'traffic') {
+          engineRef.current?.focusOnBottleneckTarget('traffic');
+          return;
+        }
+        if (liveCrisis.kind === 'weather') {
+          engineRef.current?.focusOnBottleneckTarget('weather');
+          return;
+        }
+        if (liveCrisis.standName) {
+          setOpsHeatmapVisible(true);
+          engineRef.current?.focusOnBottleneckTarget(
+            liveCrisis.kind === 'merch_low' ? 'merch' : 'concessions',
+            liveCrisis.standName,
+          );
+          return;
+        }
+      }
+      if (list.length > 0) {
+        const idx = bottleneckTourIdxRef.current % list.length;
+        bottleneckTourIdxRef.current = idx + 1;
+        handleFocusIssueIn3D(list[idx], false);
+      } else {
+        const fallback: ('traffic' | 'parking' | 'concessions')[] = ['traffic', 'parking', 'concessions'];
+        const kind = fallback[bottleneckTourIdxRef.current % fallback.length];
+        bottleneckTourIdxRef.current += 1;
+        engineRef.current?.focusOnBottleneckTarget(kind);
+      }
+    };
+
+    focusNow();
+    const timer = window.setInterval(focusNow, followStyle === 'bottlenecks' ? 6800 : 8500);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    followStyle,
+    activeCrisisId,
+    introOpen,
+    ownerOpen,
+    drawerTab,
+    mapOpen,
+    guideOpen,
+    activeScenario,
+    kidGame.active,
+    handleFocusIssueIn3D,
+  ]);
+
+  const handleInspectIssue = (issue: LossIssueItem) => {
+    handleFocusIssueIn3D(issue, false);
+    if (issue.category === 'Entertainment') {
+      engineRef.current?.celebrateWithRowdie();
+      showToast('Firing up Rowdie to boost crowd energy!');
+    } else {
+      showToast(`Watching ${issue.label} — ${issue.detail}`);
+    }
+  };
+
+  const handleNegotiateEntertainer = (
+    actId: string,
+    offerFee: number,
+    perks: { vipSuite: boolean; radioPromo: boolean; revShare: boolean },
+    targetDay: number,
+  ): { status: 'accepted' | 'counter' | 'rejected'; message: string; counterFee?: number } => {
+    const act = entertainers.find((a) => a.id === actId);
+    if (!act) return { status: 'rejected', message: 'Entertainer not found.' };
+    if (franchiseRef.current.cash < offerFee) {
+      return {
+        status: 'rejected',
+        message: `Insufficient cash (${formatMoney(franchiseRef.current.cash)}) for a ${formatMoney(offerFee)} offer.`,
+      };
+    }
+
+    const perkValue =
+      (perks.vipSuite ? 1100 : 0) + (perks.radioPromo ? 950 : 0) + (perks.revShare ? 1400 : 0);
+    const effectiveOffer = offerFee + perkValue;
+    const savedVsAsk = act.askingFee - offerFee;
+
+    if (effectiveOffer >= act.floorFee) {
+      const prev = franchiseRef.current;
+      const perkNames = [
+        perks.vipSuite ? 'VIP Suite' : null,
+        perks.radioPromo ? 'Radio Cross-Promo' : null,
+        perks.revShare ? 'Merch Rev Split' : null,
+      ].filter(Boolean);
+      const next: FranchiseState = {
+        ...prev,
+        cash: prev.cash - offerFee,
+        buzz: Math.min(100, prev.buzz + act.buzzBoost),
+        ticketsSold: Math.min(prev.capacity, prev.ticketsSold + Math.round(act.seatsPull * 0.45)),
+        fillPct: Math.min(
+          100,
+          Math.round(
+            (Math.min(prev.capacity, prev.ticketsSold + Math.round(act.seatsPull * 0.45)) / prev.capacity) *
+              100,
+          ),
+        ),
+        news: [`Booked ${act.name} for Day ${targetDay} at ${formatMoney(offerFee)}!`, ...prev.news].slice(0, 6),
+      };
+      franchiseRef.current = next;
+      setFranchise(next);
+      setEntertainers((list) =>
+        list.map((a) => (a.id === actId ? { ...a, hiredForDay: targetDay, agreedFee: offerFee } : a)),
+      );
+      engineRef.current?.playOrganCharge();
+      showToast(`Signed ${act.name} for Day ${targetDay}!`);
+      appendDecisionTrail({
+        day: prev.day,
+        category: 'entertainer',
+        title: `Booked Act: ${act.name}`,
+        chosenLabel: `Closed at ${formatMoney(offerFee)}${perkNames.length ? ` + ${perkNames.join(', ')}` : ''}`,
+        happened: `Saved ${formatMoney(Math.max(0, savedVsAsk))} vs list fee, lifted buzz +${act.buzzBoost}, and pulled extra advance ticket buyers.`,
+        alternativeLabel: `Pay asking fee (${formatMoney(act.askingFee)})`,
+        wouldHaveHappened: `Would have spent ${formatMoney(Math.max(0, savedVsAsk))} more cash for the exact same stadium headliner.`,
+        businessLesson: 'Creative non-cash perks (VIP access, radio trades, rev splits) unlock deals while protecting operating cash.',
+        cashDelta: -offerFee,
+        buzzDelta: act.buzzBoost,
+        boardDelta: 4,
+      });
+      return {
+        status: 'accepted',
+        message: `${act.name} accepted for Day ${targetDay} at ${formatMoney(offerFee)}${
+          perkNames.length ? ` plus ${perkNames.join(', ')}` : ''
+        }!`,
+      };
+    }
+
+    if (effectiveOffer >= act.floorFee * 0.78) {
+      const counterFee = Math.max(offerFee + 500, Math.round(act.floorFee - perkValue * 0.65));
+      return {
+        status: 'counter',
+        counterFee,
+        message: `Close! Their agent countered at ${formatMoney(counterFee)} cash${
+          perkValue > 0 ? ' with your perks included' : ' (try adding VIP or Radio perks to lower cash!)'
+        }.`,
+      };
+    }
+
+    appendDecisionTrail({
+      day: franchiseRef.current.day,
+      category: 'entertainer',
+      title: `Missed Booking: ${act.name}`,
+      chosenLabel: `Low offer ${formatMoney(offerFee)}`,
+      happened: `Agent walked away because total value (${formatMoney(effectiveOffer)}) fell below their market floor.`,
+      alternativeLabel: `Offer ~${formatMoney(Math.round(act.floorFee))} value`,
+      wouldHaveHappened: `Would have booked a ${act.popularity}/100 popularity draw (+${act.seatsPull.toLocaleString()} seat potential).`,
+      businessLesson: 'Anchoring too far below an entertainer’s floor risks losing the headliner against competing Indianapolis events.',
+      cashDelta: 0,
+      buzzDelta: 0,
+      boardDelta: -1,
+    });
+    return {
+      status: 'rejected',
+      message: `${act.name}'s agent declined — total package was too far below their market floor (${formatMoney(act.floorFee)}).`,
+    };
+  };
+
+  const handleCompleteLesson = (lessonId: string) => {
+    setCompletedLessonIds((prev) => (prev.includes(lessonId) ? prev : [...prev, lessonId]));
+    const les = lessons.find((l) => l.id === lessonId);
+    if (les) {
+      appendDecisionTrail({
+        day: franchiseRef.current.day,
+        category: 'academy',
+        title: `Completed Lesson: ${les.title}`,
+        chosenLabel: 'Mastered practice check',
+        happened: `Reinforced "${les.topic}" with live Victory Field economics.`,
+        alternativeLabel: 'Skip academy training',
+        wouldHaveHappened: 'Would leave more operational decisions to guesswork during heavy city-event weekends.',
+        businessLesson: les.objective,
+        cashDelta: 0,
+        buzzDelta: 1,
+        boardDelta: 2,
+      });
+      setFranchise((prev) => ({
+        ...prev,
+        buzz: Math.min(100, prev.buzz + 1),
+      }));
+      showToast(`Completed "${les.title}" (+1 Buzz)`);
+    }
+  };
+
+  const handleSaveLessonDraft = (
+    lessonId: string,
+    updated: Partial<Pick<AcademyLesson, 'conceptSummary' | 'victoryFieldExample' | 'sourceNote'>>,
+  ) => {
+    setLessons((prev) => prev.map((l) => (l.id === lessonId ? { ...l, ...updated } : l)));
+    showToast('Saved local lesson draft!');
+  };
+
+  const handleUpdateVoice = (persona: CommentatorPersona, voiceId: string) => {
+    commentatorRef.current?.setVoiceForPersona(persona, voiceId);
+    setVoiceConfig((prev) => ({
+      ...prev,
+      personaVoices: { ...prev.personaVoices, [persona]: voiceId },
+    }));
+  };
+
+  const handleUpdateStylePreset = (preset: VoiceStylePreset) => {
+    commentatorRef.current?.setStylePreset(preset);
+    setVoiceConfig((prev) => ({ ...prev, stylePreset: preset }));
+  };
+
+  const handlePreviewVoice = (text: string, persona: CommentatorPersona, voiceId?: string) => {
+    void commentatorRef.current?.previewLine(text, persona, voiceId);
+  };
+
+  const pendingScenario = pickNextScenario(franchise);
+
+  const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
+
+  return (
+    <main className="relative h-[100dvh] w-full overflow-hidden bg-[#0b111a]">
+      {/* Case A Demo Key Quota Banner (only appears if Maps quota/auth limit fires) */}
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      {/* Isolated WebGL Canvas Container */}
+      <div ref={mountRef} className="absolute inset-0 h-full w-full touch-none" />
+
+      {/* Seamless 60fps 2D Broadcast Ballpark fallback when WebGL is blocked or lost */}
+      {webglError && (
+        <div className="absolute inset-0 z-10 h-full w-full">
+          <VictoryField2DBallpark
+            game={game}
+            hourOfDay={hourOfDay}
+            weather={weather}
+            fillPct={franchise.fillPct}
+            trafficLevel={traffic.level}
+            constructionActive={liveCrisis?.kind === 'construction'}
+            parkingFillPct={Math.min(100, Math.round(franchise.fillPct * 0.92 + traffic.level * 18))}
+            liveStands={franchise.liveStands ?? []}
+            followStyle={followStyle}
+            activePreset={activePreset}
+            kidGame={kidGame}
+            celebrationPulse={celebrationPulse}
+            reducedMotion={reducedMotion}
+            onRetry3D={() => window.location.reload()}
+            onSelectStand={(stand) => {
+              setOwnerOpen(false);
+              setDrawerTab('concessions');
+              showToast(`Inspecting ${stand.name} (${stand.inventoryPct}% stocked)`);
+            }}
+            onFieldAction={() => {
+              setCelebrationPulse((p) => p + 1);
+              showToast('Play Ball at Victory Field!');
+            }}
+            onHitResult={(kind) => {
+              setCelebrationPulse((p) => p + 1);
+              if (kind === 'homerun') {
+                bumpChallenge('chal-first-hr', 1);
+                showToast('HOME RUN! Crowd erupts at Victory Field!');
+              } else {
+                showToast('Base hit into the gap!');
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {/* Minimal Top HUD */}
+      <TopHud
+        game={game}
+        audioOn={audioOn}
+        musicOn={musicOn}
+        voiceOn={voiceOn}
+        cartCount={cartCount}
+        activeDrawer={drawerTab}
+        isPlayingGame={kidGame.active}
+        ownerOpen={ownerOpen}
+        franchiseCash={franchise.cash}
+        franchiseFillPct={franchise.fillPct}
+        clockText={clockText}
+        dayPeriodLabel={dayPeriodLabel}
+        trafficLabel={traffic.label}
+        trafficHeavy={traffic.level >= 0.6}
+        onToggleOwner={() => {
+          setDrawerTab(null);
+          setOwnerOpen((v) => !v);
+        }}
+        onTogglePlayGame={() => {
+          if (kidGame.active) {
+            engineRef.current?.exitKidGame();
+          } else {
+            setDrawerTab(null);
+            setOwnerOpen(false);
+            setAutoSim(false);
+            if (!audioOn) {
+              setAudioOn(true);
+              engineRef.current?.setAudioEnabled(true);
+            }
+            engineRef.current?.startKidGame(kidGame.difficulty);
+          }
+        }}
+        onOpenCareer={() => {
+          setCareerResult(null);
+          setCareerOpen(true);
+        }}
+        onToggleAudio={handleToggleAudio}
+        onToggleMusic={() => {
+          const next = !musicOn;
+          if (next && !audioOn) {
+            setAudioOn(true);
+            engineRef.current?.setAudioEnabled(true);
+          }
+          setMusicOn(next);
+          showToast(next ? 'Ballpark organ music ON' : 'Ballpark organ music OFF');
+        }}
+        onToggleVoice={() => {
+          const next = !voiceOn;
+          setVoiceOn(next);
+          showToast(next ? 'Human AI announcer voice ON' : 'Announcer voice muted');
+        }}
+        onOpenMap={() => setMapOpen(true)}
+        onOpenGuide={() => setGuideOpen(true)}
+        onOpenStudio={() => {
+          setDrawerTab(null);
+          setOwnerOpen(false);
+          setStudioTab('schedule');
+          setStudioOpen(true);
+        }}
+        onOpenDrawer={(tab) => {
+          setOwnerOpen(false);
+          setDrawerTab(tab);
+          if (tab === 'concessions') handleSelectPreset('concessions');
+          if (tab === 'store') handleSelectPreset('teamstore');
+        }}
+      />
+
+      {/* Transient Non-Blocking Ballpark Notification */}
+      {toast && (
+        <div
+          className="pointer-events-none fixed top-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] left-1/2 z-30 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-lg border border-white/14 px-3 py-1.5 text-center text-xs font-medium text-white shadow-xl"
+          style={{ backgroundColor: 'rgba(11, 17, 26, 0.88)' }}
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* Left-Side Live Business Analytics Panel */}
+      {!introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && !studioOpen && !activeScenario && !kidGame.active && (
+        <LiveBusinessHud
+          day={franchise.day}
+          monthLabel={monthLabel}
+          pulse={businessPulse}
+          weatherLabel={WEATHER_META[weather].label}
+          sessionLostCash={sessionLostCash}
+          followStyle={followStyle}
+          boardScore={boardReport.score}
+          onChangeFollowStyle={(style) => {
+            setFollowStyle(style);
+            showToast(
+              style === 'bottlenecks'
+                ? 'Camera now auto-following bottlenecks!'
+                : style === 'tour'
+                  ? 'Director Cam: following hits & live bottlenecks!'
+                  : 'Camera now following the game!',
+            );
+          }}
+          onCycleNextIssue={handleCycleNextIssue}
+          onInspectIssue={handleInspectIssue}
+          onOpenOffice={() => {
+            setDrawerTab(null);
+            setOwnerOpen(true);
+          }}
+          onOpenStudio={(t) => {
+            setDrawerTab(null);
+            setOwnerOpen(false);
+            setStudioTab(t);
+            setStudioOpen(true);
+          }}
+        />
+      )}
+
+      {/* Timed Live Concourse, Traffic, Construction, Weather & No-Show Alert */}
+      {!introOpen && !activeScenario && (
+        <LiveOpsBanner
+          crisis={liveCrisis}
+          cash={franchise.cash}
+          spareShifts={franchise.spareShifts ?? 0}
+          reducedMotion={reducedMotion}
+          onResolveQuick={() => handleResolveCrisis('quick')}
+          onResolveFull={() => handleResolveCrisis('full')}
+          onAssignShift={handleCrisisAssignShift}
+          onJumpToStand={() => {
+            if (liveCrisis?.kind === 'construction') {
+              engineRef.current?.focusOnBottleneckTarget('construction');
+            } else if (liveCrisis?.kind === 'traffic') {
+              engineRef.current?.focusOnBottleneckTarget('traffic');
+              setMapOpen(true);
+            } else if (liveCrisis?.kind === 'weather') {
+              engineRef.current?.focusOnBottleneckTarget('weather');
+            } else {
+              setOpsHeatmapVisible(true);
+              engineRef.current?.focusOnBottleneckTarget(
+                liveCrisis?.kind === 'merch_low' ? 'merch' : 'concessions',
+                liveCrisis?.standName,
+              );
+            }
+          }}
+          onHearHint={() => {
+            if (!liveCrisis) return;
+            commentatorRef.current?.speak(
+              liveCrisis.hint ?? liveCrisis.prompt,
+              'hint',
+              { priority: true, speakNow: true },
+            );
+          }}
+          onDismiss={() => setLiveCrisis(null)}
+        />
+      )}
+
+      {/* Owner's Suite Slide-Over Visual Analytics & Live Ops Command */}
+      <OwnerHubDrawer
+        open={ownerOpen}
+        onClose={() => setOwnerOpen(false)}
+        state={franchise}
+        game={game}
+        weather={weather}
+        autoSim={autoSim}
+        opsHeatmapVisible={opsHeatmapVisible}
+        onToggleOpsHeatmap={() => setOpsHeatmapVisible((v) => !v)}
+        onToggleAutoSim={() => setAutoSim((v) => !v)}
+        onRunGameDay={handleRunGameDay}
+        onChangeTicketPrice={(price) => setFranchise((prev) => ({ ...prev, ticketPrice: price }))}
+        onHireOrUpgradeStaff={handleHireOrUpgradeStaff}
+        onLaunchCampaign={handleLaunchCampaign}
+        onBookEvent={handleBookEvent}
+        onSignSponsor={handleSignSponsor}
+        onAcceptInvestor={handleAcceptInvestor}
+        onBuyUpgrade={handleBuyUpgrade}
+        onReallocateShift={handleReallocateShift}
+        onRestockStand={handleRestockStand}
+        onTriggerMascotSurge={handleTriggerMascotSurge}
+        onSaveAnalyticsView={handleSaveAnalyticsView}
+        onJumpCamera={(preset) => handleSelectPreset(preset)}
+        onResetFranchise={handleResetFranchise}
+        onReplayIntro={() => {
+          setOwnerOpen(false);
+          setIntroOpen(true);
+        }}
+        hasPendingScenario={Boolean(pendingScenario)}
+        onOpenScenario={() => {
+          if (pendingScenario) {
+            setOwnerOpen(false);
+            setActiveScenario(pendingScenario);
+          }
+        }}
+      />
+
+      {/* Cinematic Animated Intro Splash with Intro Theme Audio */}
+      <AnimatedIntroSplash
+        open={splashOpen}
+        hasSeenStory={franchise.introSeen}
+        reducedMotion={reducedMotion}
+        onEnableAudio={() => {
+          setAudioOn(true);
+          void engineRef.current?.setAudioEnabled(true);
+        }}
+        onPlay={() => {
+          setSplashOpen(false);
+          if (!franchiseRef.current.introSeen) {
+            setIntroOpen(true);
+          }
+        }}
+        onOpenStory={() => {
+          setSplashOpen(false);
+          setIntroOpen(true);
+        }}
+        onSkip={() => {
+          setSplashOpen(false);
+          if (!franchiseRef.current.introSeen) {
+            handleSkipIntro();
+          }
+        }}
+      />
+
+      {/* Opening Storyline & Day-1 Mandate */}
+      <StoryIntroOverlay
+        open={!splashOpen && introOpen}
+        isReplay={franchise.introSeen}
+        onSelectMandate={handleSelectOpeningMandate}
+        onSkip={handleSkipIntro}
+      />
+
+      {/* Interactive Branching Business Conversation Scenario */}
+      <ScenarioModal
+        scenario={!splashOpen && !introOpen ? activeScenario : null}
+        cash={franchise.cash}
+        onResolveChoice={handleResolveScenarioChoice}
+        onDismiss={() => setActiveScenario(null)}
+      />
+
+      {/* Slide-Over Concessions & Team Store Drawer */}
+      <VenueDrawer
+        activeTab={drawerTab}
+        onChangeTab={setDrawerTab}
+        cart={cart}
+        onAddToCart={handleAddToCart}
+        onUpdateQty={handleUpdateQty}
+        onClearCart={() => setCart([])}
+        onCheckout={handleCheckout}
+        onJumpToVenue={(preset) => handleSelectPreset(preset)}
+      />
+
+      {/* Live Announcer Caption Strip & Replay Framing */}
+      {!splashOpen && !introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && (
+        <BroadcastTicker
+          caption={caption}
+          replayActive={replayState.active}
+          replayLabel={replayState.label}
+          reducedMotion={reducedMotion}
+          musicOn={musicOn}
+          currentTrack={BALLPARK_PLAYLIST[0]}
+          onToggleMusic={() => {
+            const next = !musicOn;
+            if (next && !audioOn) {
+              setAudioOn(true);
+              void engineRef.current?.setAudioEnabled(true);
+            }
+            setMusicOn(next);
+            showToast(next ? 'Ballpark organ music ON' : 'Ballpark organ music OFF');
+          }}
+          onNextTrack={() => {
+            showToast('Music track cycling requires active audio deck.');
+          }}
+          onStopReplay={() => engineRef.current?.stopInstantReplay()}
+          onReplayLast={() => engineRef.current?.triggerInstantReplay()}
+        />
+      )}
+
+      {/* Interactive Google Maps Neighborhood Panel */}
+      <NeighborhoodMapPanel
+        open={mapOpen}
+        onClose={() => setMapOpen(false)}
+        traffic={traffic}
+        weather={weather}
+        clockText={clockText}
+      />
+
+      {/* Challenges, Best Scores, Guide, Accessibility, Review & Scenario JSON Export/Import */}
+      <ReviewAndGuideModal
+        open={guideOpen}
+        onClose={() => setGuideOpen(false)}
+        franchise={franchise}
+        challenges={challenges}
+        scoreHistory={scoreHistory}
+        replayUsed={replayUsed}
+        reducedMotion={reducedMotion}
+        onToggleReducedMotion={() => setReducedMotion((v) => !v)}
+        onExportScenario={handleExportScenario}
+        onImportScenario={handleImportScenario}
+      />
+
+      {/* Franchise Studio: Season Schedule, Entertainer Deals, Decision Trail, Investor Board, Academy & Voice */}
+      <FranchiseStudioModal
+        open={studioOpen}
+        initialTab={studioTab}
+        onClose={() => setStudioOpen(false)}
+        franchise={franchise}
+        schedule={SEASON_SCHEDULE_2026}
+        entertainers={entertainers}
+        decisionTrail={decisionTrail}
+        boardReport={boardReport}
+        lessons={lessons}
+        completedLessonIds={completedLessonIds}
+        onCompleteLesson={handleCompleteLesson}
+        onSaveLessonDraft={handleSaveLessonDraft}
+        onNegotiateEntertainer={handleNegotiateEntertainer}
+        voiceStatus={voiceStatus}
+        voiceConfig={voiceConfig}
+        onUpdateVoice={handleUpdateVoice}
+        onUpdateStylePreset={handleUpdateStylePreset}
+        onPreviewVoice={handlePreviewVoice}
+      />
+
+      {careerOpen && (
+        <CareerHub
+          save={careerSave}
+          result={careerResult}
+          onClose={() => {
+            setCareerOpen(false);
+            setCareerResult(null);
+          }}
+          onDismissResult={() => setCareerResult(null)}
+          onRename={(name) => updateCareer((s) => ({ ...s, name }))}
+          onSpendPerk={(id: PerkId) =>
+            updateCareer((s) =>
+              s.points > 0 && s.perks[id] < PERK_MAX ? { ...s, points: s.points - 1, perks: { ...s.perks, [id]: s.perks[id] + 1 } } : s,
+            )
+          }
+          onPlay={(level) => {
+            setCareerOpen(false);
+            setCareerResult(null);
+            setDrawerTab(null);
+            setOwnerOpen(false);
+            setAutoSim(false);
+            if (!audioOn) {
+              setAudioOn(true);
+              engineRef.current?.setAudioEnabled(true);
+            }
+            careerLevelRef.current = level;
+            updateCareer((s) => ({ ...s, seenIntro: { ...s.seenIntro, [level.id]: true } }));
+            engineRef.current?.setPlayerName(careerSave.name);
+            engineRef.current?.startCareerLevel(level, careerSave.perks);
+          }}
+        />
+      )}
+
+      {/* Playable Batting HUD */}
+      {kidGame.active ? (
+        <KidsGameHud
+          state={kidGame}
+          onPitch={() => engineRef.current?.pitchNextKidBall()}
+          onSwing={() => engineRef.current?.swingKidBat()}
+          onRestart={() => {
+            engineRef.current?.setPlayerName(careerSave.name);
+            if (kidGame.career && careerLevelRef.current) {
+              engineRef.current?.startCareerLevel(careerLevelRef.current, careerSave.perks);
+            } else {
+              engineRef.current?.startKidGame(kidGame.difficulty, kidGame.mode === 'career' ? 'match' : kidGame.mode);
+            }
+          }}
+          onAim={(x, y) => engineRef.current?.setKidAimPoint(x, y)}
+          onThrowDuel={(t, x, y, m) => engineRef.current?.throwDuelPitch(t, x, y, m)}
+          onOpenCareer={() => {
+            setCareerResult(null);
+            setCareerOpen(true);
+          }}
+          onTogglePause={() => engineRef.current?.setKidPaused(!Boolean(kidGame.paused))}
+          onReplay={() => engineRef.current?.triggerInstantReplay()}
+          onChangeDifficulty={(d) => engineRef.current?.setKidDifficulty(d)}
+          onChangeMode={(m) => {
+            careerLevelRef.current = null;
+            engineRef.current?.setPerks(careerSave.perks);
+            engineRef.current?.setPlayerName(careerSave.name);
+            engineRef.current?.setKidMode(m);
+          }}
+          onChangeAim={(a) => engineRef.current?.setKidAim(a)}
+          onExit={() => engineRef.current?.exitKidGame()}
+        />
+      ) : (
+        <BottomDock
+          collapsed={dockCollapsed}
+          onToggleCollapse={() => setDockCollapsed((c) => !c)}
+          activePreset={activePreset}
+          onSelectPreset={handleSelectPreset}
+          hourOfDay={hourOfDay}
+          onChangeHour={handleChangeHour}
+          weather={weather}
+          onChangeWeather={handleChangeWeather}
+          game={game}
+          playSpeed={playSpeed}
+          onChangePlaySpeed={handleChangeSpeed}
+          onTriggerHomeRun={() => {
+            engineRef.current?.triggerAction('homerun');
+            showToast('High pitch coming — watch for the swing!');
+          }}
+          onTriggerSingle={() => {
+            engineRef.current?.triggerAction('single');
+          }}
+          onTriggerWave={() => {
+            engineRef.current?.triggerWave();
+            showToast('The Wave is sweeping around Victory Field!');
+          }}
+          onCelebrateRowdie={() => {
+            engineRef.current?.celebrateWithRowdie();
+            handleSelectPreset('rowdie');
+            showToast('Rowdie fires the T-Shirt Cannon!');
+          }}
+          onPlayOrgan={() => {
+            if (!audioOn) {
+              setAudioOn(true);
+              engineRef.current?.setAudioEnabled(true);
+            }
+            engineRef.current?.playOrganCharge();
+          }}
+          showDimensions={showDimensions}
+          onToggleDimensions={() => {
+            const next = !showDimensions;
+            setShowDimensions(next);
+            engineRef.current?.setShowDimensions(next);
+            showToast(next ? 'Field lines shown' : 'Field lines hidden');
+          }}
+          autoRotate={autoRotate}
+          onToggleAutoRotate={() => {
+            const next = !autoRotate;
+            setAutoRotate(next);
+            engineRef.current?.setAutoRotate(next);
+          }}
+          quality={quality}
+          onToggleQuality={() => {
+            const next = quality === 'sharp' ? 'fast' : 'sharp';
+            setQuality(next);
+            engineRef.current?.setQuality(next);
+            showToast(next === 'sharp' ? 'Sharp quality enabled' : 'Fast quality enabled');
+          }}
+          followStyle={followStyle}
+          onChangeFollowStyle={(style) => {
+            setFollowStyle(style);
+            showToast(`Follow camera: ${style.toUpperCase()}`);
+          }}
+          onTriggerReplay={() => engineRef.current?.triggerInstantReplay()}
+          musicOn={musicOn}
+          onToggleMusic={() => {
+            const next = !musicOn;
+            if (next && !audioOn) {
+              setAudioOn(true);
+              engineRef.current?.setAudioEnabled(true);
+            }
+            setMusicOn(next);
+          }}
+          voiceOn={voiceOn}
+          onToggleVoice={() => setVoiceOn((v) => !v)}
+          reducedMotion={reducedMotion}
+          onToggleReducedMotion={() => setReducedMotion((v) => !v)}
+          quickDay={!ownerOpen ? franchise.day : undefined}
+          onQuickDay={!ownerOpen ? handleRunGameDay : undefined}
+        />
+      )}
+    </main>
+  );
+}

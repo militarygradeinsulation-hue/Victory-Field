@@ -1,0 +1,271 @@
+import {
+  Trophy,
+  Briefcase,
+  Calendar,
+  CircleDot,
+  Clock,
+  HelpCircle,
+  MapPin,
+  Mic,
+  MicOff,
+  Music,
+  ShoppingBag,
+  UtensilsCrossed,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { formatMoney } from '../data/franchiseData';
+import type { GameSnapshot, VenueDrawerTab } from '../types/stadium';
+import { IndyOriginalCrest } from './SvgAssets';
+
+interface TopHudProps {
+  game: GameSnapshot;
+  audioOn: boolean;
+  musicOn: boolean;
+  voiceOn: boolean;
+  cartCount: number;
+  activeDrawer: VenueDrawerTab;
+  isPlayingGame: boolean;
+  ownerOpen: boolean;
+  franchiseCash: number;
+  franchiseFillPct: number;
+  clockText: string;
+  dayPeriodLabel: string;
+  trafficLabel?: string;
+  trafficHeavy?: boolean;
+  onToggleOwner: () => void;
+  onTogglePlayGame: () => void;
+  onOpenCareer?: () => void;
+  onToggleAudio: () => void;
+  onToggleMusic: () => void;
+  onToggleVoice: () => void;
+  onOpenMap: () => void;
+  onOpenGuide: () => void;
+  onOpenStudio: () => void;
+  onOpenDrawer: (tab: VenueDrawerTab) => void;
+}
+
+export function TopHud({
+  game,
+  audioOn,
+  musicOn,
+  voiceOn,
+  cartCount,
+  activeDrawer,
+  isPlayingGame,
+  ownerOpen,
+  franchiseCash,
+  franchiseFillPct,
+  clockText,
+  dayPeriodLabel,
+  trafficLabel,
+  trafficHeavy,
+  onToggleOwner,
+  onTogglePlayGame,
+  onOpenCareer,
+  onToggleAudio,
+  onToggleMusic,
+  onToggleVoice,
+  onOpenMap,
+  onOpenGuide,
+  onOpenStudio,
+  onOpenDrawer,
+}: TopHudProps) {
+  return (
+    <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-2 px-2.5 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      {/* Slim Top-Left Title + Owner Cash & Fill% */}
+      <div className="flex items-center gap-1.5 min-w-0 shrink">
+        <button
+          onClick={onToggleOwner}
+          title="Open Owner's Office"
+          className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[#d4a34b]/25 px-2.5 py-1.5 sm:px-3 min-w-0 shrink hover:border-[#d4a34b]/55 transition-colors cursor-pointer"
+          style={{ backgroundColor: 'rgba(12, 21, 36, 0.84)' }}
+        >
+          <IndyOriginalCrest className="hidden sm:block h-6 w-6 shrink-0" />
+          <div className="flex items-center gap-2 min-w-0 tabular-nums">
+            <h1
+              className="text-base sm:text-lg font-bold leading-none tracking-wide text-[#f3efe6] whitespace-nowrap truncate"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Victory Field
+            </h1>
+            <span aria-hidden="true" className="text-white/25 text-xs">·</span>
+            <span className="font-mono text-[11px] sm:text-xs font-semibold text-[#fbbf24] whitespace-nowrap">
+              {formatMoney(franchiseCash)}
+            </span>
+            <span aria-hidden="true" className="hidden sm:inline text-white/25 text-xs">·</span>
+            <span
+              className={`hidden sm:inline font-mono text-xs font-semibold whitespace-nowrap ${
+                franchiseFillPct >= 95 ? 'text-[#d4a34b]' : 'text-emerald-400'
+              }`}
+            >
+              {franchiseFillPct}% full
+            </span>
+            <span aria-hidden="true" className="hidden lg:inline text-white/25 text-xs">·</span>
+            <span className="hidden lg:inline font-mono text-xs text-slate-300 whitespace-nowrap">
+              {game.homeScore}–{game.awayScore} {game.isTop ? 'T' : 'B'}{game.inning}
+            </span>
+          </div>
+        </button>
+
+        {/* Always-Visible In-Game Clock Pill */}
+        <button
+          onClick={onOpenMap}
+          title={`${dayPeriodLabel}${trafficLabel ? ` · ${trafficLabel}` : ''} — tap for neighborhood map`}
+          className={`pointer-events-auto flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
+            trafficHeavy
+              ? 'border-amber-400/60 text-amber-200 hover:border-amber-300'
+              : 'border-white/12 text-slate-100 hover:border-[#d4a34b]/45'
+          }`}
+          style={{ backgroundColor: 'rgba(12, 21, 36, 0.84)' }}
+        >
+          <Clock className={`h-3 w-3 shrink-0 ${trafficHeavy ? 'text-amber-400' : 'text-[#d4a34b]'}`} />
+          <span className="font-semibold whitespace-nowrap">{clockText}</span>
+          <span className="hidden xl:inline text-[10px] font-sans text-slate-300 whitespace-nowrap">
+            · {dayPeriodLabel}
+          </span>
+        </button>
+      </div>
+
+      {/* Compact Top-Right Actions */}
+      <div
+        className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/12 p-1 shrink-0"
+        style={{ backgroundColor: 'rgba(12, 21, 36, 0.84)' }}
+      >
+        <button
+          onClick={onToggleOwner}
+          title="Owner's Office (O)"
+          className={`flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            ownerOpen
+              ? 'bg-[#d4a34b] text-slate-950'
+              : 'bg-[#164030] text-white hover:bg-[#1e5440]'
+          }`}
+        >
+          <Briefcase className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden sm:inline">Office</span>
+        </button>
+        <button
+          onClick={onTogglePlayGame}
+          title={isPlayingGame ? 'Leave batting box (B)' : 'Step up to bat (B)'}
+          className={`flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            isPlayingGame
+              ? 'bg-[#d4a34b] text-slate-950'
+              : 'bg-[#b51e2e] text-white hover:bg-[#cf2538]'
+          }`}
+        >
+          <CircleDot className="h-3.5 w-3.5 shrink-0" />
+          <span>{isPlayingGame ? 'Exit' : 'Bat'}</span>
+        </button>
+        {onOpenCareer && (
+          <button
+            onClick={onOpenCareer}
+            title="Career: Road to Victory Field"
+            aria-label="Career mode"
+            className="flex items-center gap-1 rounded-md px-2 sm:px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-[#d4a34b] text-slate-950 hover:bg-[#e3b55f]"
+          >
+            <Trophy className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Career</span>
+          </button>
+        )}
+        <button
+          onClick={onOpenStudio}
+          aria-label="Franchise Studio: Schedule, Entertainers, Trail, Board, Academy & Voice"
+          title="Schedule, Entertainers, Decision Trail, Board & AI Voice"
+          className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-[#fef3c7] hover:bg-white/12 transition-colors cursor-pointer shrink-0"
+        >
+          <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#d4a34b]" />
+          <span className="hidden lg:inline">Studio</span>
+        </button>
+        <button
+          onClick={onOpenMap}
+          aria-label="Live neighborhood map"
+          title="Google Maps neighborhood view"
+          className="flex items-center justify-center rounded-md p-1.5 sm:p-2 text-slate-200 hover:bg-white/12 transition-colors cursor-pointer shrink-0"
+        >
+          <MapPin className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-sky-300" />
+        </button>
+        <button
+          onClick={onOpenGuide}
+          aria-label="Challenges, Guide, and Export"
+          title="Challenges, Guide & Scenario Export"
+          className="flex items-center justify-center rounded-md p-1.5 sm:p-2 text-slate-200 hover:bg-white/12 transition-colors cursor-pointer shrink-0"
+        >
+          <HelpCircle className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#d4a34b]" />
+        </button>
+        <button
+          onClick={() => onOpenDrawer(activeDrawer === 'concessions' ? null : 'concessions')}
+          aria-label="Concessions"
+          title="Concessions"
+          className={`hidden md:flex items-center justify-center rounded-md p-1.5 sm:p-2 transition-colors cursor-pointer shrink-0 ${
+            activeDrawer === 'concessions'
+              ? 'bg-[#164030] text-white'
+              : 'text-slate-200 hover:bg-white/12'
+          }`}
+        >
+          <UtensilsCrossed className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+        </button>
+        <button
+          onClick={() => onOpenDrawer(activeDrawer === 'store' ? null : 'store')}
+          aria-label="Team Store"
+          title="Team Store"
+          className={`hidden md:flex items-center justify-center rounded-md p-1.5 sm:p-2 transition-colors cursor-pointer shrink-0 ${
+            activeDrawer === 'store'
+              ? 'bg-[#164030] text-white'
+              : 'text-slate-200 hover:bg-white/12'
+          }`}
+        >
+          <ShoppingBag className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+        </button>
+        {cartCount > 0 && (
+          <button
+            onClick={() => onOpenDrawer(activeDrawer === 'cart' ? null : 'cart')}
+            aria-label={`Cart (${cartCount} items)`}
+            className={`rounded-md px-2 py-1 text-[11px] font-mono font-semibold tabular-nums transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeDrawer === 'cart'
+                ? 'bg-[#d4a34b] text-slate-950'
+                : 'bg-white/12 text-[#fbbf24] hover:bg-white/20'
+            }`}
+          >
+            {cartCount}
+          </button>
+        )}
+        <button
+          onClick={onToggleMusic}
+          aria-label={musicOn ? 'Stop organ music' : 'Play organ music'}
+          title={musicOn ? 'Stop ballpark organ music' : 'Play ballpark organ music'}
+          className={`hidden sm:flex items-center justify-center rounded-md p-1.5 sm:p-2 transition-colors cursor-pointer shrink-0 ${
+            musicOn ? 'bg-white/12 text-[#fbbf24]' : 'text-slate-400 hover:bg-white/12'
+          }`}
+        >
+          <Music className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+        </button>
+        <button
+          onClick={onToggleVoice}
+          aria-label={voiceOn ? 'Mute commentator voice' : 'Enable commentator voice'}
+          title={voiceOn ? 'Mute live commentator voice' : 'Enable live commentator & hint voice'}
+          className={`hidden sm:flex items-center justify-center rounded-md p-1.5 sm:p-2 transition-colors cursor-pointer shrink-0 ${
+            voiceOn ? 'bg-white/12 text-emerald-400' : 'text-slate-400 hover:bg-white/12'
+          }`}
+        >
+          {voiceOn ? (
+            <Mic className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          ) : (
+            <MicOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+          )}
+        </button>
+        <button
+          onClick={onToggleAudio}
+          aria-label={audioOn ? 'Mute audio' : 'Unmute audio'}
+          title={audioOn ? 'Mute ballpark audio' : 'Enable ballpark audio'}
+          className="flex items-center justify-center rounded-md p-1.5 sm:p-2 text-slate-200 hover:bg-white/12 transition-colors cursor-pointer shrink-0"
+        >
+          {audioOn ? (
+            <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#fbbf24]" />
+          ) : (
+            <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-400" />
+          )}
+        </button>
+      </div>
+    </header>
+  );
+}
