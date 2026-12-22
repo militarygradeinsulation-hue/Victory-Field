@@ -1,4 +1,5 @@
 import type { CameraPreset, ConcessionItem, MerchItem } from '../types/stadium';
+import { TRUE_SCALE_FENCE, TRUE_SCALE_WALL_HEIGHTS } from './trueScalePark';
 
 // Official Victory Field dimensions (1 Three.js unit = 1 foot)
 export const FIELD_DIMS = {
@@ -20,30 +21,29 @@ export const FIELD_DIMS = {
   foulPoleHeight: 42,
 };
 
-// Exact Victory Field asymmetrical outfield wall vertices (feet from home plate, LF -> RF)
-export const VICTORY_FIELD_WALL: [number, number][] = [
-  [-226.27, -226.27], // LF foul pole (320 ft @ -45 deg)
-  [-187.5, -324.76], // LF power corner (375 ft @ -30 deg)
-  [-129.17, -397.54], // LCF deep pocket (418 ft @ -18 deg)
-  [-35.2, -402.5], // CF left corner (404 ft)
-  [35.2, -402.5], // CF squared-off wall (402 ft at dead center)
-  [135.6, -335.65], // RCF power alley (362 ft @ +22 deg)
-  [226.27, -226.27], // RF foul pole (320 ft @ +45 deg)
-];
+// Victory Field outfield fence from the true-scale CAD model (published distances fitted to the
+// OpenStreetMap outline): LF pole 320 ft -> deep left-center corner 418 ft -> squared-off center 402 ft -> RF pole 320 ft.
+export const VICTORY_FIELD_WALL: [number, number][] = TRUE_SCALE_FENCE;
 
-// Authentic Victory Field wall heights (taller in deep LF/LCF, stepping gently lower toward RF)
-export const VICTORY_FIELD_WALL_HEIGHTS: number[] = [12, 10.5, 9.5, 9.5, 8.75, 8.5];
+// Wall height per fence segment (the model's 10 ft wall)
+export const VICTORY_FIELD_WALL_HEIGHTS: number[] = TRUE_SCALE_WALL_HEIGHTS;
 
 export const VICTORY_FIELD_WALL_LABELS: { text: string; segIndex: number; t: number }[] = [
-  { text: '320', segIndex: 0, t: 0.08 },
-  { text: '375', segIndex: 0, t: 0.88 },
-  { text: '418', segIndex: 1, t: 0.92 },
-  { text: '402', segIndex: 3, t: 0.5 },
-  { text: '362', segIndex: 4, t: 0.92 },
-  { text: '320', segIndex: 5, t: 0.92 },
+  { text: '320', segIndex: 0, t: 0.06 },
+  { text: '418', segIndex: 0, t: 0.95 },
+  { text: '402', segIndex: 1, t: 0.63 },
+  { text: '320', segIndex: 2, t: 0.94 },
 ];
 
 export const CAMERA_PRESETS: CameraPreset[] = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    position: [-560, 600, 640],
+    target: [0, 0, -170],
+    fov: 40,
+    description: 'The whole true-scale ballpark and its blocks, as in the 3D model',
+  },
   {
     id: 'aerial',
     label: 'Skyline',
@@ -95,16 +95,16 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'upperdeck',
     label: 'Upper Deck',
-    position: [52, 62, 118],
-    target: [-10, 8, -195],
+    position: [25, 60, 140],
+    target: [-10, 4, -195],
     fov: 50,
     description: 'Elevated panorama from the Elements Club & upper seating bowl',
   },
   {
     id: 'lawn',
     label: 'Outfield Lawn',
-    position: [-95, 24, -368],
-    target: [0, 16, -20],
+    position: [-157, 12, -377],
+    target: [0, 6, -40],
     fov: 52,
     description: 'Relaxing on the grassy berm looking back at the stadium bowl',
   },
@@ -119,26 +119,26 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'concessions',
     label: 'Concessions',
-    position: [-26, 22.0, 92],
-    target: [-32, 21.2, 114],
+    position: [-364, 9, 78],
+    target: [-324, 2, 56],
     fov: 56,
-    description: 'At the Indy Burger Kitchen and Hot Corner Dogs concourse stand',
+    description: 'At the Indy Burger Kitchen stand on the plaza outside the third base side',
   },
   {
     id: 'teamstore',
     label: 'Team Store',
-    position: [-110, 22.0, 28],
-    target: [-134, 21.5, 44],
+    position: [-166, 8, 257],
+    target: [-148, 0.5, 216],
     fov: 54,
-    description: 'Hot Corner Gift Shop behind Section 107',
+    description: 'Hot Corner Gift Shop on the plaza behind home plate, third base side',
   },
   {
     id: 'frontgate',
     label: 'Front Gate',
-    position: [120, 48, 325],
-    target: [0, 22, 165],
+    position: [-72, 26, -730],
+    target: [-55, 14, -570],
     fov: 52,
-    description: '501 W. Maryland St. main entrance rotunda & arched red-brick facade',
+    description: 'The limestone arch gate at West and Maryland Streets, past center field',
   },
   {
     id: 'parking',

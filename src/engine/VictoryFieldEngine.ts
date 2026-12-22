@@ -18,6 +18,13 @@ import { buildActors, type ActorsBuildResult } from './geometry/actors';
 import { buildField, type FieldBuildResult } from './geometry/field';
 import { buildIndianapolisSkyline, type SkylineBuildResult } from './geometry/skyline';
 import { buildStadiumBowl, type StadiumBuildResult } from './geometry/stadium';
+import {
+  buildTrueScalePark,
+  fitCityAroundPark,
+  placeScoreboard,
+  trueScaleSeatSlots,
+  type TrueScaleParkResult,
+} from './geometry/trueScalePark';
 import { buildConcourseVenues, type VenueBuildResult } from './geometry/venues';
 import { BaseballPhysics } from './physics';
 import { RiggedPlayers } from './geometry/riggedPlayers';
@@ -96,6 +103,7 @@ export class VictoryFieldEngine {
   private stadium!: StadiumBuildResult;
   private venues!: VenueBuildResult;
   private skyline!: SkylineBuildResult;
+  private park!: TrueScaleParkResult;
   private actors!: ActorsBuildResult;
 
   private sunLight!: THREE.DirectionalLight;
@@ -349,7 +357,25 @@ export class VictoryFieldEngine {
     this.stadium = buildStadiumBowl(maxAniso);
     this.venues = buildConcourseVenues(maxAniso);
     this.skyline = buildIndianapolisSkyline(maxAniso);
-    this.actors = buildActors(this.stadium.seatSlots);
+    // The true-scale park from the CAD model replaces the old generated bowl and nearby city
+    this.park = buildTrueScalePark(
+      maxAniso,
+      `${import.meta.env.BASE_URL}models/victory_field.glb`,
+      this.field.fieldSurface,
+      this.field.fieldBounds,
+    );
+    this.stadium.group.children.forEach((c) => {
+      if (c !== this.stadium.scoreboardGroup) c.visible = false;
+    });
+    placeScoreboard(this.stadium.scoreboardGroup);
+    this.stadium.scoreboardCrown.visible = false;
+    this.stadium.floodlightHeads.length = 0;
+    this.stadium.floodlightHeads.push(...this.park.lampMats);
+    this.stadium.floodlightCones.length = 0;
+    this.stadium.floodlightCones.push(...this.park.lampCones);
+    this.stadium.windowMats.push(...this.park.windowMats);
+    fitCityAroundPark(this.skyline.group);
+    this.actors = buildActors(trueScaleSeatSlots());
     if (typeof window !== 'undefined' && /[?&]debug\b/.test(window.location.search)) (window as unknown as { __vf: unknown }).__vf = this;
     this.fans = new FanCrowd(this.actors.crowd.slots);
     this.actors.group.add(this.fans.group);
@@ -363,6 +389,7 @@ export class VictoryFieldEngine {
       this.skyline.group,
       this.field.group,
       this.stadium.group,
+      this.park.group,
       this.venues.group,
       this.actors.group,
     );

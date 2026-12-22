@@ -1,4 +1,5 @@
 export type CameraPresetId =
+  | 'overview'
   | 'aerial'
   | 'mapspin'
   | 'homeplate'
