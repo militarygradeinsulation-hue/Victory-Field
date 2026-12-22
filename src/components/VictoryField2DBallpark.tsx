@@ -777,7 +777,9 @@ export function VictoryField2DBallpark({
           [0, 74],
         ];
         const maxSeg = anim.ballIsHr ? 4 : 1;
-        const pos = Math.min(maxSeg, anim.runnerT * (anim.ballIsHr ? 3.5 : 1.8));
+        const rawPos = anim.runnerT * (anim.ballIsHr ? 3.5 : 1.8);
+        // A bad frame time (NaN on the first frame) must not index past the base path
+        const pos = Number.isFinite(rawPos) ? Math.max(0, Math.min(maxSeg, rawPos)) : maxSeg;
         const seg = Math.min(3, Math.floor(pos));
         const frac = pos - seg;
         const rx = pts[seg][0] + (pts[seg + 1][0] - pts[seg][0]) * frac;
