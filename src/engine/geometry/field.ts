@@ -21,6 +21,9 @@ export interface FieldBuildResult {
   ballShadow: THREE.Mesh;
   dimensionsGroup: THREE.Group;
   derbyTargetsGroup: THREE.Group;
+  /** The playing-surface mesh and its texture bounds (the true-scale park swaps in its exact outline). */
+  fieldSurface: THREE.Mesh;
+  fieldBounds: { minX: number; maxX: number; minZ: number; maxZ: number };
 }
 
 export function buildField(maxAnisotropy: number): FieldBuildResult {
@@ -772,5 +775,7 @@ export function buildField(maxAnisotropy: number): FieldBuildResult {
     ballShadow,
     dimensionsGroup,
     derbyTargetsGroup,
+    fieldSurface: fieldMesh,
+    fieldBounds: fieldTex.bounds,
   };
 }

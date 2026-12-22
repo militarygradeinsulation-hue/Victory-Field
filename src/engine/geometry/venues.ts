@@ -226,8 +226,8 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
 
   buildFoodPavilion(
     'Indy Burger Kitchen',
-    new THREE.Vector3(-32, 16.0, 114),
-    Math.PI * 0.94,
+    new THREE.Vector3(-324, -5.25, 56),
+    -1.074,
     [
       ['Double Indy Smashburger', '$13.50'],
       ['Victory All-Beef Hot Dog', '$7.50'],
@@ -239,8 +239,8 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
 
   buildFoodPavilion(
     'Hot Corner Dogs',
-    new THREE.Vector3(24, 16.0, 116),
-    -Math.PI * 0.94,
+    new THREE.Vector3(196, -6.56, 152),
+    0.625,
     [
       ['Indiana Chili Cheese Dog', '$9.75'],
       ['Victory All-Beef Hot Dog', '$7.50'],
@@ -250,11 +250,11 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     0x164030,
   );
 
-  // Sun King Landing Bar Pavilion (LF corner concourse)
+  // Sun King Landing Bar Pavilion (plaza behind the Landing, LF corner)
   buildFoodPavilion(
     'Sun King Landing',
-    new THREE.Vector3(-148, 16.0, -18),
-    Math.PI * 0.56,
+    new THREE.Vector3(-324, -6.56, -80),
+    -1.449,
     [
       ['Sun King Indians Lager', '$11.50'],
       ['Sunlight Cream Ale', '$11.50'],
@@ -264,11 +264,11 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     0x9a3412,
   );
 
-  // The Knot Hole Kids Zone Kiosk (Center field plaza behind berm)
+  // The Knot Hole Kids Zone Kiosk (plaza outside the center field gate)
   buildFoodPavilion(
     'The Knot Hole',
-    new THREE.Vector3(-76, 12.2, -456),
-    0.16,
+    new THREE.Vector3(-108, -6.56, -608),
+    -2.92,
     [
       ['Helmet Nachos Grande', '$14.00'],
       ['Batting Helmet Sundae', '$8.25'],
@@ -374,8 +374,8 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     group.add(sg);
   };
 
-  buildTeamStore('Hot Corner Gift Shop', new THREE.Vector3(-134, 16.0, 44), Math.PI * 0.68);
-  buildTeamStore('Authentic OT Team Store', new THREE.Vector3(134, 16.0, 44), -Math.PI * 0.68);
+  buildTeamStore('Hot Corner Gift Shop', new THREE.Vector3(-148, -6.7, 216), -0.416);
+  buildTeamStore('Authentic OT Team Store', new THREE.Vector3(148, -6.56, 176), 0.464);
 
   return { group, interactiveTargets, emissiveMats, standIndicators };
 }

@@ -25,6 +25,10 @@ export interface StadiumBuildResult {
   floodlightCones: THREE.Mesh[];
   ribbonMeshes: THREE.Mesh[];
   windowMats: THREE.MeshStandardMaterial[];
+  /** The live video board, so the true-scale park can move it onto its board spot. */
+  scoreboardGroup: THREE.Group;
+  /** The board's lettered crown sign, hidden on the true-scale board. */
+  scoreboardCrown: THREE.Mesh;
 }
 
 export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
@@ -682,6 +686,8 @@ export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
     group,
     seatSlots,
     scoreboard,
+    scoreboardGroup: sbGroup,
+    scoreboardCrown: sbCrown,
     floodlightHeads,
     floodlightCones,
     ribbonMeshes,
