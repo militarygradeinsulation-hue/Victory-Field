@@ -41,6 +41,7 @@ export function AnimatedIntroSplash({
   onSkip,
   onEnableAudio,
 }: AnimatedIntroSplashProps) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const introAudioRef = useRef<HTMLAudioElement | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -52,11 +53,13 @@ export function AnimatedIntroSplash({
   const [introMuted, setIntroMuted] = useState(false);
   const [introTrack, setIntroTrack] = useState<IntroAudioSource | null>(null);
   const [introPlaying, setIntroPlaying] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [phaseReady, setPhaseReady] = useState(false);
 
   const tryPlayIntro = useCallback(() => {
     const audio = introAudioRef.current;
-    if (!audio || introMuted || !open) return;
+    if (!audio || !audio.src || introMuted || !open) return;
+    audio.muted = false;
     audio.volume = 0.62;
     const promise = audio.play();
     if (promise && typeof promise.then === 'function') {
@@ -64,14 +67,15 @@ export function AnimatedIntroSplash({
         .then(() => {
           setIntroPlaying(true);
           setSoundPrimed(true);
+          setAutoplayBlocked(false);
         })
         .catch(() => {
-          // Autoplay blocked until the first user gesture on the splash.
+          setAutoplayBlocked(true);
         });
     }
   }, [introMuted, open]);
 
-  // Resolve and load bundled /assets/music/intro_theme.mp3 or saved custom track
+  // Resolve and load custom track, /assets/music/intro_theme.mp3, or bundled opening anthem
   useEffect(() => {
     if (!open) {
       if (introAudioRef.current) {
@@ -79,6 +83,7 @@ export function AnimatedIntroSplash({
         introAudioRef.current.currentTime = 0;
       }
       setIntroPlaying(false);
+      setAutoplayBlocked(false);
       return;
     }
 
@@ -93,31 +98,30 @@ export function AnimatedIntroSplash({
       objectUrlRef.current = resolved.isObjectUrl ? resolved.url : null;
       setIntroTrack(resolved);
 
-      if (!introAudioRef.current) {
-        const el = new Audio();
-        el.loop = true;
-        el.preload = 'auto';
-        el.volume = 0.62;
-        el.addEventListener('play', () => setIntroPlaying(true));
-        el.addEventListener('pause', () => setIntroPlaying(false));
-        introAudioRef.current = el;
-      }
       const el = introAudioRef.current;
-      if (el.src !== resolved.url) {
+      if (!el) return;
+      const absoluteNext = new URL(resolved.url, window.location.href).href;
+      if (el.src !== absoluteNext) {
         el.src = resolved.url;
         el.currentTime = 0;
+        el.load();
       }
+      el.loop = true;
+      el.volume = 0.62;
       if (!introMuted) {
-        el.volume = 0.62;
+        el.muted = false;
         el.play()
           .then(() => {
             if (!cancelled) {
               setIntroPlaying(true);
               setSoundPrimed(true);
+              setAutoplayBlocked(false);
             }
           })
           .catch(() => {
-            // Will retry automatically on first gesture.
+            if (!cancelled) {
+              setAutoplayBlocked(true);
+            }
           });
       }
     };
@@ -126,7 +130,7 @@ export function AnimatedIntroSplash({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, introMuted]);
 
   // Keep mute toggle synced with the intro audio element
   useEffect(() => {
@@ -135,18 +139,37 @@ export function AnimatedIntroSplash({
     audio.muted = introMuted;
     if (introMuted) {
       audio.pause();
+      setAutoplayBlocked(false);
     } else if (open && introTrack) {
       tryPlayIntro();
     }
   }, [introMuted, open, introTrack, tryPlayIntro]);
+
+  // Unlock intro autoplay immediately on the very first user gesture anywhere in the window
+  useEffect(() => {
+    if (!open || !introTrack || introMuted || introPlaying) return;
+    const unlock = () => {
+      tryPlayIntro();
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('click', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [open, introTrack, introMuted, introPlaying, tryPlayIntro]);
 
   // Clean up audio element & blob URL on unmount
   useEffect(() => {
     return () => {
       if (introAudioRef.current) {
         introAudioRef.current.pause();
-        introAudioRef.current.src = '';
-        introAudioRef.current = null;
+        introAudioRef.current.removeAttribute('src');
+        introAudioRef.current.load();
       }
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);
@@ -174,25 +197,19 @@ export function AnimatedIntroSplash({
     setIntroTrack(nextTrack);
     setIntroMuted(false);
     setSoundPrimed(true);
-    if (!introAudioRef.current) {
-      const el = new Audio();
-      el.loop = true;
-      el.preload = 'auto';
-      el.addEventListener('play', () => setIntroPlaying(true));
-      el.addEventListener('pause', () => setIntroPlaying(false));
-      introAudioRef.current = el;
-    }
+    setAutoplayBlocked(false);
     const el = introAudioRef.current;
+    if (!el) return;
     el.muted = false;
     el.src = url;
     el.currentTime = 0;
     el.volume = 0.62;
-    el.play().catch(() => {
-      // ignore
-    });
+    el.play()
+      .then(() => setIntroPlaying(true))
+      .catch(() => setAutoplayBlocked(true));
   };
 
-  // Trigger staggered entrance beat when opened
+  // Trigger staggered entrance beat & focus splash for keyboard shortcuts when opened
   useEffect(() => {
     if (!open) {
       setExiting(false);
@@ -200,6 +217,7 @@ export function AnimatedIntroSplash({
       setPhaseReady(false);
       return;
     }
+    dialogRef.current?.focus({ preventScroll: true });
     const raf = window.requestAnimationFrame(() => setPhaseReady(true));
     return () => window.cancelAnimationFrame(raf);
   }, [open]);
@@ -332,7 +350,7 @@ export function AnimatedIntroSplash({
 
   const triggerExit = (action: 'play' | 'story' | 'skip') => {
     if (exiting) return;
-    if (action === 'play' && soundPrimed) {
+    if (action === 'play' && (soundPrimed || !introMuted)) {
       onEnableAudio?.();
     }
     const delay = reducedMotion ? 160 : 620;
@@ -371,6 +389,7 @@ export function AnimatedIntroSplash({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label="Victory Field Cinematic Intro"
@@ -389,6 +408,18 @@ export function AnimatedIntroSplash({
           : 'duration-500 opacity-100 scale-100'
       }`}
     >
+      <audio
+        ref={introAudioRef}
+        autoPlay
+        loop
+        playsInline
+        preload="auto"
+        onPlay={() => {
+          setIntroPlaying(true);
+          setAutoplayBlocked(false);
+        }}
+        onPause={() => setIntroPlaying(false)}
+      />
       <input
         ref={fileInputRef}
         type="file"
@@ -594,9 +625,15 @@ export function AnimatedIntroSplash({
 
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 if (!introTrack) {
                   fileInputRef.current?.click();
+                  return;
+                }
+                if (autoplayBlocked && !introMuted && !introPlaying) {
+                  tryPlayIntro();
+                  onEnableAudio?.();
                   return;
                 }
                 const nextMuted = !introMuted;
@@ -604,13 +641,35 @@ export function AnimatedIntroSplash({
                 setSoundPrimed(!nextMuted);
                 if (!nextMuted) onEnableAudio?.();
               }}
-              className="flex items-center gap-1.5 rounded-xl border border-white/18 bg-[#0b1526]/65 px-3 py-3.5 text-xs font-medium text-white/80 transition hover:border-white/40 hover:text-white cursor-pointer"
-              title={introTrack ? (introMuted ? 'Play intro theme' : 'Mute intro theme') : 'Load your intro audio file'}
-              aria-label={introTrack ? (introMuted ? 'Unmute intro audio' : 'Mute intro audio') : 'Load intro audio file'}
+              className={`flex items-center gap-1.5 rounded-xl border px-3 py-3.5 text-xs font-medium transition cursor-pointer ${
+                autoplayBlocked && !introMuted && !introPlaying
+                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-100 animate-pulse hover:bg-amber-500/30'
+                  : 'border-white/18 bg-[#0b1526]/65 text-white/80 hover:border-white/40 hover:text-white'
+              }`}
+              title={
+                introTrack
+                  ? introMuted
+                    ? 'Play intro theme'
+                    : autoplayBlocked && !introPlaying
+                      ? 'Tap to start intro audio'
+                      : 'Mute intro theme'
+                  : 'Load your intro audio file'
+              }
+              aria-label={
+                introTrack
+                  ? introMuted
+                    ? 'Unmute intro audio'
+                    : autoplayBlocked && !introPlaying
+                      ? 'Start intro audio'
+                      : 'Mute intro audio'
+                  : 'Load intro audio file'
+              }
             >
               {introTrack ? (
                 introMuted ? (
                   <VolumeX className="h-4 w-4 text-white/60" />
+                ) : autoplayBlocked && !introPlaying ? (
+                  <Volume2 className="h-4 w-4 text-amber-300" />
                 ) : (
                   <Volume2 className="h-4 w-4 text-emerald-300" />
                 )
@@ -618,7 +677,13 @@ export function AnimatedIntroSplash({
                 <Upload className="h-4 w-4 text-[#d4a34b]" />
               )}
               <span className="hidden sm:inline">
-                {introTrack ? (introMuted ? 'Muted' : 'Sound On') : 'Intro Audio'}
+                {introTrack
+                  ? introMuted
+                    ? 'Muted'
+                    : autoplayBlocked && !introPlaying
+                      ? 'Tap for Sound'
+                      : 'Sound On'
+                  : 'Intro Audio'}
               </span>
             </button>
 

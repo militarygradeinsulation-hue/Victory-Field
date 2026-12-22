@@ -9,6 +9,7 @@ import {
   createSkyscraperFacade,
   createWaterNormalMap,
 } from '../textures';
+import { buildInstancedParkedCars, buildRealisticCar, type VehicleStyle } from './vehicles';
 
 export interface SkylineBuildResult {
   group: THREE.Group;
@@ -59,55 +60,27 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
       }
     }
   });
-  const carPalette = [0xb91c1c, 0xf1f5f9, 0x2563eb, 0x64748b, 0x1e293b, 0xd97706, 0x166534];
-  const parkedIM = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(6.8, 3.8, 12.2),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, metalness: 0.14 }),
-    parkedCoords.length,
-  );
+  // Shared vehicle lighting materials (taillightMat is pulsed dynamically in engine when traffic backs up)
+  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+  const parkedTaillightMat = new THREE.MeshBasicMaterial({ color: 0x6b1414 });
+  const parkedHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xdbe3ec });
+  const vehicleStyles: VehicleStyle[] = ['sedan', 'suv', 'pickup', 'van'];
+
+  // Realistic multi-part instanced parked cars (sedans, SUVs, pickups, vans with glass, trim, tires, rims & shadows)
+  const parkedCarsGroup = buildInstancedParkedCars(parkedCoords, parkedHeadlightMat, parkedTaillightMat);
+  group.add(parkedCarsGroup);
+
   const cTmp = new THREE.Color();
   const dummy = new THREE.Object3D();
-  parkedCoords.forEach(([px, pz], i) => {
-    dummy.position.set(px, 2.0, pz);
-    dummy.rotation.set(0, ((i * 3) % 2) * Math.PI, 0);
-    dummy.scale.set(1, 0.85 + ((i * 7) % 3) * 0.12, 1);
-    dummy.updateMatrix();
-    parkedIM.setMatrixAt(i, dummy.matrix);
-    cTmp.setHex(carPalette[i % carPalette.length]);
-    parkedIM.setColorAt(i, cTmp);
-  });
-  parkedIM.instanceMatrix.needsUpdate = true;
-  if (parkedIM.instanceColor) parkedIM.instanceColor.needsUpdate = true;
-  parkedIM.computeBoundingSphere();
-  group.add(parkedIM);
 
   // --- LIVE CIRCLING / QUEUING PARKING LOT CARS (visible arrival bottlenecks!) ---
   const parkingCars: SkylineBuildResult['parkingCars'] = [];
-  const pHeadMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-  const pTailMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  const pBodyGeo = new THREE.BoxGeometry(6.8, 2.7, 3.6);
-  const pCabGeo = new THREE.BoxGeometry(3.8, 1.7, 3.1);
-  const pLightGeo = new THREE.BoxGeometry(0.35, 0.5, 2.6);
-  const pCabMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 });
-  const pBodyMats = carPalette.map(
-    (col) => new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.16 }),
-  );
   lotConfigs.forEach(([lx, lz], lotIdx) => {
     for (let k = 0; k < 5; k++) {
-      const pc = new THREE.Group();
-      const body = new THREE.Mesh(pBodyGeo, pBodyMats[(k + lotIdx * 3) % pBodyMats.length]);
-      body.position.y = 1.5;
-      pc.add(body);
-      const cab = new THREE.Mesh(pCabGeo, pCabMat);
-      cab.position.y = 3.3;
-      pc.add(cab);
-      const ph = new THREE.Mesh(pLightGeo, pHeadMat);
-      ph.position.set(3.45, 1.5, 0);
-      pc.add(ph);
-      const pt = new THREE.Mesh(pLightGeo, pTailMat);
-      pt.position.set(-3.45, 1.5, 0);
-      pc.add(pt);
-      pc.position.set(lx - 45 + k * 22, 0.15, lz);
+      const style = vehicleStyles[(k + lotIdx) % vehicleStyles.length];
+      const pc = buildRealisticCar(style, k + lotIdx * 3, headlightMat, taillightMat);
+      pc.position.set(lx - 45 + k * 22, 0.14, lz);
       group.add(pc);
       parkingCars.push({
         mesh: pc,
@@ -342,56 +315,36 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   cityGrid.add(polesIM, bulbsIM);
 
   // --- MOVING MULTI-LANE CITY TRAFFIC (Strictly aligned to true Indy street grid!) ---
-  const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
   for (let i = 0; i < 38; i++) {
-    const cg = new THREE.Group();
-    const isSuv = i % 3 === 0;
-    const col = carPalette[i % carPalette.length];
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(7.6, isSuv ? 3.5 : 2.7, 3.7),
-      new THREE.MeshStandardMaterial({ color: col, roughness: 0.56, metalness: 0.16 }),
-    );
-    body.position.y = isSuv ? 1.95 : 1.55;
-    cg.add(body);
-    const cabin = new THREE.Mesh(
-      new THREE.BoxGeometry(isSuv ? 5.2 : 4.2, 1.9, 3.25),
-      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 }),
-    );
-    cabin.position.y = isSuv ? 4.2 : 3.45;
-    cg.add(cabin);
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.6, 2.8), headlightMat);
-    hl.position.set(3.9, 1.6, 0);
-    cg.add(hl);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.6, 2.8), taillightMat);
-    tl.position.set(-3.9, 1.6, 0);
-    cg.add(tl);
+    const styleRoll = (i * 7 + 3) % 10;
+    const style: VehicleStyle = styleRoll < 5 ? 'sedan' : styleRoll < 8 ? 'suv' : styleRoll < 9 ? 'pickup' : 'van';
+    const cg = buildRealisticCar(style, i, headlightMat, taillightMat);
 
     const lane = i % 5;
     const dir = i % 2 === 0 ? 1 : -1;
     if (lane === 0) {
       const startX = -480 + ((i * 185) % 2400);
-      cg.position.set(startX, 0.14, Z_WASHINGTON_ST + (dir > 0 ? -15 : 15));
+      cg.position.set(startX, 0.12, Z_WASHINGTON_ST + (dir > 0 ? -15 : 15));
       cg.rotation.y = dir > 0 ? 0 : Math.PI;
       cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (34 + (i % 4) * 5), min: -920, max: 2560 });
     } else if (lane === 1) {
       const startX = 240 + ((i * 155) % 1800);
-      cg.position.set(startX, 0.14, Z_MARYLAND_ST + (dir > 0 ? -13 : 13));
+      cg.position.set(startX, 0.12, Z_MARYLAND_ST + (dir > 0 ? -13 : 13));
       cg.rotation.y = dir > 0 ? 0 : Math.PI;
       cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (28 + (i % 5) * 4), min: 100, max: 2450 });
     } else if (lane === 2) {
       const startZ = -1320 + ((i * 175) % 2400);
-      cg.position.set(X_WEST_ST + (dir > 0 ? -15 : 15), 0.14, startZ);
+      cg.position.set(X_WEST_ST + (dir > 0 ? -15 : 15), 0.12, startZ);
       cg.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
       cars.push({ mesh: cg, axis: 'z', pos: startZ, speed: dir * (32 + (i % 4) * 6), min: -1800, max: 1480 });
     } else if (lane === 3) {
       const startX = 240 + ((i * 140) % 1800);
-      cg.position.set(startX, 0.14, Z_SOUTH_ST + (dir > 0 ? -12 : 12));
+      cg.position.set(startX, 0.12, Z_SOUTH_ST + (dir > 0 ? -12 : 12));
       cg.rotation.y = dir > 0 ? 0 : Math.PI;
       cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (26 + (i % 4) * 5), min: -40, max: 2380 });
     } else {
       const startZ = -1400 + ((i * 190) % 2450);
-      cg.position.set(X_CAPITOL_AVE + (dir > 0 ? -13 : 13), 0.14, startZ);
+      cg.position.set(X_CAPITOL_AVE + (dir > 0 ? -13 : 13), 0.12, startZ);
       cg.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
       cars.push({ mesh: cg, axis: 'z', pos: startZ, speed: dir * (30 + (i % 4) * 5), min: -1850, max: 1450 });
     }

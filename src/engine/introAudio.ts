@@ -1,7 +1,8 @@
 const DB_NAME = 'vf-intro-audio-db';
 const STORE_NAME = 'tracks';
 const TRACK_KEY = 'intro-theme';
-export const DEFAULT_INTRO_AUDIO_URL = '/assets/music/intro_theme.mp3';
+export const DEFAULT_INTRO_AUDIO_URL = '/assets/music/victory_field_intro.mp3';
+export const FALLBACK_INTRO_AUDIO_URL = '/assets/music/stars_stripes.mp3';
 
 export interface IntroAudioSource {
   url: string;
@@ -35,7 +36,7 @@ export async function saveCustomIntroAudio(file: File): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).put({ blob: file, name: file.name }, TRACK_KEY);
+      tx.objectStore(STORE_NAME).put({ blob: file, name: file.name, forDefault: DEFAULT_INTRO_AUDIO_URL }, TRACK_KEY);
       tx.oncomplete = () => resolve(true);
       tx.onerror = () => resolve(false);
     } catch {
@@ -67,8 +68,8 @@ async function loadCustomIntroAudio(): Promise<IntroAudioSource | null> {
       const tx = db.transaction(STORE_NAME, 'readonly');
       const req = tx.objectStore(STORE_NAME).get(TRACK_KEY);
       req.onsuccess = () => {
-        const entry = req.result as { blob?: Blob; name?: string } | undefined;
-        if (entry?.blob instanceof Blob && entry.blob.size > 0) {
+        const entry = req.result as { blob?: Blob; name?: string; forDefault?: string } | undefined;
+        if (entry?.blob instanceof Blob && entry.blob.size > 0 && entry.forDefault === DEFAULT_INTRO_AUDIO_URL) {
           resolve({
             url: URL.createObjectURL(entry.blob),
             label: entry.name || 'Custom Intro Theme',
@@ -86,13 +87,13 @@ async function loadCustomIntroAudio(): Promise<IntroAudioSource | null> {
   });
 }
 
-async function hasBundledIntroAudio(): Promise<boolean> {
+async function hasAudioFile(url: string): Promise<boolean> {
   try {
-    const res = await fetch(DEFAULT_INTRO_AUDIO_URL, { method: 'HEAD' });
+    const res = await fetch(url, { method: 'HEAD' });
     if (!res.ok) return false;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     // Vite SPA serves index.html with 200 OK when the file does not exist.
-    return ct.startsWith('audio/') || ct === 'application/octet-stream';
+    return ct.startsWith('audio/') || ct === 'video/mp4' || ct === 'application/octet-stream';
   } catch {
     return false;
   }
@@ -101,11 +102,18 @@ async function hasBundledIntroAudio(): Promise<boolean> {
 export async function resolveIntroAudioSource(): Promise<IntroAudioSource | null> {
   const custom = await loadCustomIntroAudio();
   if (custom) return custom;
-  const bundled = await hasBundledIntroAudio();
-  if (bundled) {
+  if (await hasAudioFile(DEFAULT_INTRO_AUDIO_URL)) {
     return {
       url: DEFAULT_INTRO_AUDIO_URL,
-      label: 'Intro Theme',
+      label: 'Victory Field Intro Theme',
+      isObjectUrl: false,
+      source: 'bundled',
+    };
+  }
+  if (await hasAudioFile(FALLBACK_INTRO_AUDIO_URL)) {
+    return {
+      url: FALLBACK_INTRO_AUDIO_URL,
+      label: 'Opening Anthem',
       isObjectUrl: false,
       source: 'bundled',
     };

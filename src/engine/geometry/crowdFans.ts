@@ -25,103 +25,275 @@ const PANTS = [0x1f2937, 0x334155, 0x1e3a8a, 0x3f3f46, 0x78716c, 0x0f172a, 0xa8a
 const CAPS = [0x142238, 0xb51e2e, 0x142238, 0xd4a34b, 0x111827, 0xf4f4ef, 0x1d4ed8];
 
 function tag(g: THREE.BufferGeometry, part: number) {
-  const n = g.getAttribute('position').count;
-  g.setAttribute('part', new THREE.Float32BufferAttribute(new Array(n).fill(part), 1));
-  g.deleteAttribute('uv');
+  const nonIdx = g.index ? g.toNonIndexed() : g;
+  nonIdx.deleteAttribute('uv');
+  if (!nonIdx.getAttribute('normal')) nonIdx.computeVertexNormals();
+  const n = nonIdx.getAttribute('position').count;
+  nonIdx.setAttribute('part', new THREE.Float32BufferAttribute(new Array(n).fill(part), 1));
+  return nonIdx;
+}
+
+function shapeFanHeadGeo(): THREE.BufferGeometry {
+  const g = new THREE.SphereGeometry(0.42, 12, 10);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    const y = pos.getY(i);
+    let z = pos.getZ(i);
+    if (y < 0) {
+      const t = Math.min(1, -y / 0.42);
+      x *= 1 - t * 0.24;
+      if (z > 0) z *= 1 - t * 0.08;
+      else z *= 1 - t * 0.22;
+    } else {
+      x *= 0.94;
+    }
+    pos.setXYZ(i, x, y * 1.12, z * 1.02);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function createCurvedFanBrim(): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(0.64, 0.045, 0.46, 5, 1, 2);
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const curveDrop = -(x * x) * 0.26;
+    const tipDrop = z > 0 ? -z * 0.14 : 0;
+    pos.setY(i, y + curveDrop + tipDrop);
+  }
+  g.computeVertexNormals();
   return g;
 }
 
 function bodyGeometry() {
-  // seated torso; legs hang straight down so they hide behind the row in front when seated
-  const torso = new THREE.CapsuleGeometry(0.5, 1.05, 4, 10);
-  torso.scale(1.18, 1, 0.72);
-  torso.translate(0, 1.7, 0);
-  const hips = new THREE.CapsuleGeometry(0.46, 0.25, 4, 10);
-  hips.scale(1.15, 1, 0.8);
-  hips.translate(0, 0.95, 0);
-  const legL = new THREE.CapsuleGeometry(0.22, 1.7, 3, 8);
-  legL.translate(-0.26, -0.15, 0.05);
-  const legR = legL.clone();
-  legR.translate(0.52, 0, 0);
-  const shoeL = new THREE.BoxGeometry(0.32, 0.22, 0.62);
-  shoeL.translate(-0.26, -1.15, 0.18);
-  const shoeR = shoeL.clone();
-  shoeR.translate(0.52, 0, 0);
-  const neck = new THREE.CylinderGeometry(0.16, 0.18, 0.35, 8);
-  neck.translate(0, 2.42, 0);
-  return mergeGeometries([tag(torso, 0), tag(hips, 1), tag(legL, 1), tag(legR, 1), tag(shoeL, 2), tag(shoeR, 2), tag(neck, 3)]);
+  // Sculpted LatheGeometry torso (waist -> chest -> shoulders)
+  const torsoPts = [
+    new THREE.Vector2(0.01, 0.0),
+    new THREE.Vector2(0.47, 0.02),
+    new THREE.Vector2(0.46, 0.34),
+    new THREE.Vector2(0.52, 0.78),
+    new THREE.Vector2(0.60, 1.24),
+    new THREE.Vector2(0.55, 1.44),
+    new THREE.Vector2(0.24, 1.54),
+    new THREE.Vector2(0.01, 1.56),
+  ];
+  const torso = new THREE.LatheGeometry(torsoPts, 12);
+  torso.scale(1.08, 1.0, 0.68);
+  torso.translate(0, 0.9, 0);
+
+  // Crewneck collar ring for crisp neckline separation
+  const collar = new THREE.TorusGeometry(0.24, 0.045, 5, 12);
+  collar.rotateX(Math.PI / 2);
+  collar.translate(0, 2.38, 0.02);
+
+  // Subtle belt ridge separating shirt and pants
+  const belt = new THREE.CylinderGeometry(0.49, 0.49, 0.13, 12);
+  belt.scale(1.06, 1.0, 0.7);
+  belt.translate(0, 0.88, 0);
+
+  // Pelvis / hips
+  const hips = new THREE.CapsuleGeometry(0.46, 0.24, 3, 10);
+  hips.scale(1.06, 0.85, 0.74);
+  hips.translate(0, 0.72, 0);
+
+  // Sculpted thighs & tapered calves with natural slight knee bend
+  const thighL = new THREE.CapsuleGeometry(0.22, 0.72, 3, 8);
+  thighL.rotateX(-0.22);
+  thighL.translate(-0.26, 0.16, 0.1);
+  const thighR = thighL.clone();
+  thighR.translate(0.52, 0, 0);
+
+  const calfL = new THREE.CapsuleGeometry(0.17, 0.76, 3, 8);
+  calfL.rotateX(0.1);
+  calfL.translate(-0.26, -0.58, 0.18);
+  const calfR = calfL.clone();
+  calfR.translate(0.52, 0, 0);
+
+  // Rounded sneakers with white athletic soles
+  const shoeUpperL = new THREE.CapsuleGeometry(0.155, 0.34, 3, 8);
+  shoeUpperL.rotateX(Math.PI / 2);
+  shoeUpperL.scale(1.02, 0.78, 1.12);
+  shoeUpperL.translate(-0.26, -1.08, 0.32);
+  const shoeUpperR = shoeUpperL.clone();
+  shoeUpperR.translate(0.52, 0, 0);
+
+  const soleL = new THREE.BoxGeometry(0.32, 0.085, 0.64);
+  soleL.translate(-0.26, -1.21, 0.32);
+  const soleR = soleL.clone();
+  soleR.translate(0.52, 0, 0);
+
+  const neck = new THREE.CylinderGeometry(0.15, 0.19, 0.36, 8);
+  neck.translate(0, 2.5, 0.02);
+
+  return mergeGeometries([
+    tag(torso, 0),
+    tag(collar, 3),
+    tag(belt, 2),
+    tag(hips, 1),
+    tag(thighL, 1),
+    tag(thighR, 1),
+    tag(calfL, 1),
+    tag(calfR, 1),
+    tag(shoeUpperL, 2),
+    tag(shoeUpperR, 2),
+    tag(soleL, 4),
+    tag(soleR, 4),
+    tag(neck, 3),
+  ])!;
 }
 
 function headGeometry() {
-  const head = new THREE.SphereGeometry(0.42, 14, 12);
-  head.scale(0.92, 1.08, 0.98);
-  const hair = new THREE.SphereGeometry(0.45, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
-  hair.scale(0.95, 0.85, 1.02);
-  hair.rotateX(-0.25);
-  hair.translate(0, 0.06, -0.04);
-  const cap = new THREE.SphereGeometry(0.47, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.42);
-  cap.scale(0.96, 0.8, 1.0);
-  cap.translate(0, 0.12, 0);
-  const brim = new THREE.CylinderGeometry(0.3, 0.3, 0.04, 12);
-  brim.scale(1, 1, 0.9);
-  brim.translate(0, 0.2, 0.42);
-  const eyeL = new THREE.SphereGeometry(0.055, 6, 4);
-  eyeL.translate(-0.14, 0.04, 0.38);
+  const head = shapeFanHeadGeo();
+  const hair = new THREE.SphereGeometry(0.43, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
+  hair.scale(0.95, 0.92, 1.04);
+  hair.rotateX(-0.24);
+  hair.translate(0, 0.08, -0.04);
+
+  const backHair = new THREE.CapsuleGeometry(0.16, 0.24, 3, 6);
+  backHair.rotateX(0.24);
+  backHair.translate(0, -0.14, -0.34);
+
+  const cap = new THREE.SphereGeometry(0.455, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.45);
+  cap.scale(0.96, 0.85, 1.04);
+  cap.translate(0, 0.11, -0.01);
+
+  const capBtn = new THREE.SphereGeometry(0.05, 5, 4);
+  capBtn.translate(0, 0.49, -0.01);
+
+  const brim = createCurvedFanBrim();
+  brim.translate(0, 0.2, 0.41);
+
+  const eyeL = new THREE.SphereGeometry(0.046, 5, 4);
+  eyeL.translate(-0.145, 0.06, 0.37);
   const eyeR = eyeL.clone();
-  eyeR.translate(0.28, 0, 0);
-  const nose = new THREE.ConeGeometry(0.06, 0.16, 6);
+  eyeR.translate(0.29, 0, 0);
+
+  const shades = new THREE.BoxGeometry(0.52, 0.13, 0.18);
+  shades.translate(0, 0.07, 0.37);
+
+  const nose = new THREE.ConeGeometry(0.055, 0.15, 5);
   nose.rotateX(Math.PI / 2);
-  nose.translate(0, -0.06, 0.44);
-  const earL = new THREE.SphereGeometry(0.09, 6, 4);
-  earL.scale(0.6, 1, 1);
-  earL.translate(-0.39, 0, 0);
+  nose.translate(0, -0.05, 0.44);
+
+  const earL = new THREE.SphereGeometry(0.085, 5, 4);
+  earL.scale(0.55, 1.0, 0.9);
+  earL.translate(-0.39, -0.02, -0.01);
   const earR = earL.clone();
   earR.translate(0.78, 0, 0);
-  return mergeGeometries([tag(head, 0), tag(nose, 0), tag(earL, 0), tag(earR, 0), tag(hair, 1), tag(cap, 2), tag(brim, 3), tag(eyeL, 4), tag(eyeR, 4)]);
+
+  return mergeGeometries([
+    tag(head, 0),
+    tag(nose, 0),
+    tag(earL, 0),
+    tag(earR, 0),
+    tag(hair, 1),
+    tag(backHair, 1),
+    tag(cap, 2),
+    tag(capBtn, 2),
+    tag(brim, 3),
+    tag(eyeL, 4),
+    tag(eyeR, 4),
+    tag(shades, 5),
+  ])!;
 }
 
 function armGeometry() {
-  // pivot at the shoulder, hanging down along -Y
-  const upper = new THREE.CapsuleGeometry(0.17, 0.55, 3, 8);
-  upper.translate(0, -0.42, 0);
-  const fore = new THREE.CapsuleGeometry(0.14, 0.6, 3, 8);
-  fore.translate(0, -1.1, 0);
-  const hand = new THREE.SphereGeometry(0.15, 8, 6);
-  hand.translate(0, -1.5, 0);
-  return mergeGeometries([tag(upper, 0), tag(fore, 1), tag(hand, 1)]);
+  // Pivot at shoulder, hanging naturally along -Y with slight elbow curve
+  const shoulderCap = new THREE.SphereGeometry(0.185, 8, 6);
+  shoulderCap.translate(0, -0.04, 0);
+
+  const upper = new THREE.CapsuleGeometry(0.16, 0.56, 3, 8);
+  upper.rotateX(-0.08);
+  upper.translate(0, -0.38, 0.03);
+
+  const cuff = new THREE.TorusGeometry(0.15, 0.028, 5, 10);
+  cuff.rotateX(Math.PI / 2);
+  cuff.translate(0, -0.68, 0.05);
+
+  const fore = new THREE.CapsuleGeometry(0.13, 0.58, 3, 8);
+  fore.rotateX(-0.24);
+  fore.translate(0, -1.04, 0.14);
+
+  const hand = new THREE.SphereGeometry(0.135, 7, 5);
+  hand.scale(0.92, 1.12, 0.78);
+  hand.translate(0, -1.42, 0.24);
+
+  return mergeGeometries([tag(shoulderCap, 0), tag(upper, 0), tag(cuff, 0), tag(fore, 1), tag(hand, 1)])!;
 }
 
 /**
- * Material that colors each vertex by its part id using per-instance colors:
- * body: 0 shirt(c0) 1 pants(c1) 2 shoes 3 skin(c2)
- * head: 0 skin(c0) 1 hair(c1, hidden under cap) 2 cap(c2) 3 brim(c2) 4 eyes
- * arm:  0 sleeve(c0) 1 skin(c1)
+ * Material that colors & shades each vertex by its part id using per-instance attributes:
+ * body: 0 shirt(c0) 1 pants(c1) 2 belt/shoe upper 3 skin(c2) 4 white sneaker sole
+ * head: 0 skin(c0) 1 hair(c1) 2 cap(c2) 3 brim(c2) 4 eyes 5 sunglasses
+ * arm:  0 sleeve(c0) 1 forearm/hand(c1)
+ *
+ * iFlag bitmask for heads: bit 0 (mod 2) = capOn, bit 1 (> 1.5) = sunglassesOn.
  */
 function fanMaterial(kind: 'body' | 'head' | 'arm') {
-  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0 });
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, metalness: 0.0 });
   const pick =
     kind === 'body'
-      ? 'part < 0.5 ? iC0 : part < 1.5 ? iC1 : part < 2.5 ? vec3(0.06) : iC2'
+      ? 'part < 0.5 ? iC0 : part < 1.5 ? iC1 : part < 2.5 ? vec3(0.08, 0.08, 0.09) : part < 3.5 ? iC2 : vec3(0.88, 0.89, 0.88)'
       : kind === 'head'
-        ? 'part < 0.5 ? iC0 : part < 1.5 ? iC1 : part < 3.5 ? iC2 : vec3(0.03)'
+        ? 'part < 0.5 ? iC0 : part < 1.5 ? iC1 : part < 3.5 ? iC2 : part < 4.5 ? vec3(0.035) : vec3(0.025, 0.03, 0.045)'
         : 'part < 0.5 ? iC0 : iC1';
+  const roughPick =
+    kind === 'body'
+      ? 'part < 1.5 ? 0.88 : part < 2.5 ? 0.58 : part < 3.5 ? 0.56 : 0.78'
+      : kind === 'head'
+        ? 'part < 0.5 ? 0.56 : part < 1.5 ? 0.86 : part < 2.5 ? 0.74 : part < 3.5 ? 0.62 : part < 4.5 ? 0.22 : 0.14'
+        : 'part < 0.5 ? 0.88 : 0.58';
+
   mat.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace(
         '#include <common>',
-        '#include <common>\nattribute float part;\nattribute vec3 iC0;\nattribute vec3 iC1;\nattribute vec3 iC2;\nattribute float iFlag;\nvarying vec3 vFanCol;',
+        `#include <common>
+attribute float part;
+attribute vec3 iC0;
+attribute vec3 iC1;
+attribute vec3 iC2;
+attribute float iFlag;
+varying vec3 vFanCol;
+varying float vFanRough;
+varying float vFanAO;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
 vFanCol = ${pick};
-${kind === 'head' ? 'if (iFlag < 0.5 && part > 1.5 && part < 3.5) transformed *= 0.0; if (iFlag > 0.5 && part > 0.5 && part < 1.5) transformed *= 0.92;' : ''}`,
+vFanRough = ${roughPick};
+vFanAO = clamp(0.86 + 0.14 * (position.y + 0.6), 0.78, 1.0);
+${
+  kind === 'head'
+    ? `float hasCap = step(0.5, mod(iFlag, 2.0));
+float hasShades = step(1.5, iFlag);
+if (hasCap < 0.5 && part > 1.5 && part < 3.5) transformed *= 0.0;
+if (hasCap > 0.5 && part > 0.5 && part < 1.5) transformed *= 0.84;
+if (hasShades > 0.5 && part > 3.5 && part < 4.5) transformed *= 0.0;
+if (hasShades < 0.5 && part > 4.5) transformed *= 0.0;`
+    : ''
+}`,
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFanCol;')
-      .replace('vec4 diffuseColor = vec4( diffuse, opacity );', 'vec4 diffuseColor = vec4( diffuse * vFanCol, opacity );');
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vFanCol;\nvarying float vFanRough;\nvarying float vFanAO;',
+      )
+      .replace(
+        'vec4 diffuseColor = vec4( diffuse, opacity );',
+        'vec4 diffuseColor = vec4( diffuse * vFanCol * vFanAO, opacity );',
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        '#include <roughnessmap_fragment>\nroughnessFactor = vFanRough;',
+      );
   };
-  mat.customProgramCacheKey = () => `fan-${kind}`;
+  mat.customProgramCacheKey = () => `fan-realistic-${kind}`;
   return mat;
 }
 
@@ -222,7 +394,8 @@ export class FanCrowd {
       this.fans.push(fan);
       const skin = pick(SKIN);
       const shirt = pick(SHIRT);
-      const capOn = rnd() < (kid ? 0.6 : 0.42);
+      const capOn = rnd() < (kid ? 0.6 : 0.45);
+      const shadesOn = !kid && rnd() < 0.24;
       const hair = rnd() < 0.08 ? skin : pick(HAIR);
       // body
       set(attrs[0].c0, i, shirt);
@@ -232,7 +405,7 @@ export class FanCrowd {
       set(attrs[1].c0, i, skin);
       set(attrs[1].c1, i, hair);
       set(attrs[1].c2, i, pick(CAPS));
-      attrs[1].f[i] = capOn ? 1 : 0;
+      attrs[1].f[i] = (capOn ? 1 : 0) + (shadesOn ? 2 : 0);
       // arms: short sleeves show skin on the forearm, long sleeves on cool nights
       const longSleeve = rnd() < 0.25;
       for (const a of [attrs[2], attrs[3]]) {
@@ -328,7 +501,7 @@ export class FanCrowd {
       }
       _e.set(pitch, s.rotY + yaw, 0, 'YXZ');
       _qa.setFromEuler(_e);
-      _off.set(0, 2.92 * f.height, 0).applyQuaternion(_q);
+      _off.set(0, 2.95 * f.height, 0.02).applyQuaternion(_q);
       _p.set(s.x + _off.x, s.y - 0.1 + lift + _off.y, s.z + _off.z);
       const hs = 0.85 + f.height * 0.15;
       _s.set(hs, hs, hs);
@@ -353,7 +526,7 @@ export class FanCrowd {
         }
         _e.set(ax, 0, az, 'XYZ');
         _qa.setFromEuler(_e).premultiply(_q);
-        _off.set(side * 0.68 * f.width, 2.3 * f.height, 0).applyQuaternion(_q);
+        _off.set(side * 0.68 * f.width, 2.24 * f.height, 0.02).applyQuaternion(_q);
         _p.set(s.x + _off.x, s.y - 0.1 + lift + _off.y, s.z + _off.z);
         _s.set(f.width * 0.95, f.height, f.width * 0.95);
         _m.compose(_p, _qa, _s);

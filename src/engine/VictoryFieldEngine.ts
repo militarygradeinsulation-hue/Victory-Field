@@ -2911,7 +2911,12 @@ export class VictoryFieldEngine {
       if (!this.reducedMotion) {
         ind.queueFans.forEach((fg, q) => {
           if (!fg.visible) return;
-          fg.position.y = Math.abs(Math.sin(this.elapsed * 2.6 + i * 1.1 + q * 0.7)) * 0.22;
+          const phase = this.elapsed * (1.2 + (q % 3) * 0.25) + i * 1.1 + q * 0.9;
+          fg.position.y = Math.sin(phase * 1.6) * 0.025;
+          const baseZ = (fg.userData.baseRotZ as number | undefined) ?? 0;
+          fg.rotation.z = baseZ + Math.sin(phase * 0.7) * 0.018;
+          const head = fg.getObjectByName('head');
+          if (head) head.rotation.y = Math.sin(phase * 0.45 + q) * 0.22;
         });
       }
     });

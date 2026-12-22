@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createBrickTexture, createMenuBoardTexture, createSignTexture } from '../textures';
+import { buildRealisticPerson } from './people';
 
 export interface StandIndicator {
   name: string;
@@ -26,12 +27,7 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
   const emissiveMats: THREE.MeshStandardMaterial[] = [];
   const standIndicators: StandIndicator[] = [];
 
-  const fanColors = [0xb51e2e, 0x1e3a8a, 0x164030, 0xf59e0b, 0x475569, 0x7c2d12, 0xe2e8f0];
-  const fanBodyMats = fanColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
-  const skinMat = new THREE.MeshStandardMaterial({ color: 0xdfb18b, roughness: 0.72 });
   const barBgMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-  const fanBodyGeo = new THREE.CylinderGeometry(0.62, 0.72, 2.5, 7);
-  const fanHeadGeo = new THREE.SphereGeometry(0.54, 7, 7);
   const diamondGeo = new THREE.OctahedronGeometry(2.4, 0);
   const barBgGeo = new THREE.BoxGeometry(8.5, 1.3, 0.7);
   const fillBarGeo = new THREE.BoxGeometry(7.8, 0.85, 0.9);
@@ -52,22 +48,20 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     indGroup.add(fillBar);
     parent.add(indGroup);
 
-    // Build visible fan queue winding back in front of the stand counter
+    // Build visible realistic fan queue winding back in front of the stand counter
     const queueFans: THREE.Group[] = [];
     for (let q = 0; q < 14; q++) {
-      const fg = new THREE.Group();
       const row = Math.floor(q / 5);
       const col = q % 5;
       const snakeX = row % 2 === 0 ? -7 + col * 3.5 : 7 - col * 3.5;
       const qz = queueStartZ + row * 3.2;
+      const fg = buildRealisticPerson({
+        seed: q * 17 + name.length * 13 + row * 7,
+        role: 'patron',
+      });
       fg.position.set(snakeX, 0, qz);
-      fg.rotation.y = Math.PI;
-      const body = new THREE.Mesh(fanBodyGeo, fanBodyMats[(q * 3 + name.length) % fanBodyMats.length]);
-      body.position.y = 1.6;
-      fg.add(body);
-      const head = new THREE.Mesh(fanHeadGeo, skinMat);
-      head.position.y = 3.35;
-      fg.add(head);
+      fg.rotation.y = Math.PI + ((q % 3) - 1) * 0.22;
+      fg.userData.baseRotZ = ((q % 2) * 2 - 1) * 0.015;
       fg.visible = q < 3; // start with a few fans at each stand
       parent.add(fg);
       queueFans.push(fg);
@@ -200,19 +194,15 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     menuBoard.position.set(0, 6.8, -3.65);
     g.add(menuBoard);
 
-    // Friendly concession worker behind counter
-    const worker = new THREE.Group();
-    worker.position.set(-2.5, 0, -0.5);
-    const wBody = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 3.4, 10), redMat);
-    wBody.position.y = 3.2;
-    worker.add(wBody);
-    const wHead = new THREE.Mesh(new THREE.SphereGeometry(0.75, 10, 10), new THREE.MeshStandardMaterial({ color: 0xdfb18b, roughness: 0.7 }));
-    wHead.position.y = 5.4;
-    worker.add(wHead);
-    const wCap = new THREE.Mesh(new THREE.CylinderGeometry(0.78, 0.78, 0.45, 10), greenMat);
-    wCap.position.y = 5.9;
-    worker.add(wCap);
+    // Friendly concession workers behind counter
+    const worker = buildRealisticPerson({ seed: name.length * 31 + 7, role: 'worker' });
+    worker.position.set(-2.5, 0, -0.4);
+    worker.rotation.y = 0.1;
     g.add(worker);
+    const worker2 = buildRealisticPerson({ seed: name.length * 47 + 19, role: 'worker' });
+    worker2.position.set(4.2, 0, -0.6);
+    worker2.rotation.y = -0.18;
+    g.add(worker2);
 
     // Click hitbox
     const hit = new THREE.Mesh(new THREE.BoxGeometry(26, 16, 14), new THREE.MeshBasicMaterial({ visible: false }));
@@ -341,6 +331,12 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
       cap.position.set(-3.2 + i * 2.1, 2.6, 6.8);
       sg.add(cap);
     });
+
+    // Team store associate greeting shoppers beside the outdoor cap table
+    const associate = buildRealisticPerson({ seed: name.length * 53 + 11, role: 'worker' });
+    associate.position.set(6.4, 0, 6.6);
+    associate.rotation.y = -0.28;
+    sg.add(associate);
 
     // Glowing Storefront Overhead Sign
     const stTex = createSignTexture(
