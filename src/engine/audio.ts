@@ -25,7 +25,16 @@ export class BallparkAudio {
   private musicTimer: number | null = null;
   private crowdEventTimer: number | null = null;
   private musicStep = 0;
-  private crowdBaseLevel = 0.16;
+  private crowdBaseLevel = 0.08;
+  /** Short-lived excitement after big plays; decays back to the resting bed. */
+  private excitement = 0;
+  private lastCheerAt = 0;
+  private lastHornAt = 0;
+  private ambienceGain: GainNode | null = null;
+  private ambienceLP: BiquadFilterNode | null = null;
+  private cityGain: GainNode | null = null;
+  private moodTimer: number | null = null;
+  private cityTimer: number | null = null;
 
   private masterGain: GainNode | null = null;
   private reverbBus: ConvolverNode | null = null;
@@ -146,7 +155,7 @@ export class BallparkAudio {
     this.reverbBus = ctx.createConvolver();
     this.reverbBus.buffer = this.createStadiumImpulse(ctx);
     this.reverbSendGain = ctx.createGain();
-    this.reverbSendGain.gain.value = 0.34;
+    this.reverbSendGain.gain.value = 0.2;
     this.reverbSendGain.connect(this.reverbBus);
     this.reverbBus.connect(this.masterGain);
 
@@ -183,7 +192,7 @@ export class BallparkAudio {
     }
 
     // 3) Organic amplitude-modulated vocal-chatter murmur buffer (sounds like distant human crowd cadence!)
-    const murLen = sr * 4.5;
+    const murLen = sr * 13;
     this.murmurBuffer = ctx.createBuffer(2, murLen, sr);
     for (let ch = 0; ch < 2; ch++) {
       const mData = this.murmurBuffer.getChannelData(ch);
@@ -193,11 +202,12 @@ export class BallparkAudio {
       let phaseA = ch * 1.4;
       let phaseB = ch * 2.1;
       for (let i = 0; i < murLen; i++) {
-        phaseA += (2 * Math.PI * (2.6 + Math.sin(i / (sr * 1.1)) * 0.9)) / sr;
-        phaseB += (2 * Math.PI * (4.1 + Math.cos(i / (sr * 0.8)) * 1.2)) / sr;
+        // Syllable rates wander slowly and differently per channel so the loop never repeats audibly
+        phaseA += (2 * Math.PI * (2.3 + Math.sin(i / (sr * (2.7 + ch * 0.9))) * 0.8 + Math.sin(i / (sr * 7.3)) * 0.5)) / sr;
+        phaseB += (2 * Math.PI * (3.7 + Math.cos(i / (sr * (1.9 + ch * 0.6))) * 1.1)) / sr;
         // Syllable-rate stochastic chatter modulation so it NEVER sounds like flat hiss
         const chatterMod = 0.42 + 0.34 * Math.sin(phaseA) + 0.24 * Math.sin(phaseB);
-        if (i % 180 === 0) env = 0.55 + Math.random() * 0.45;
+        if (i % 180 === 0) env = env * 0.7 + (0.5 + Math.random() * 0.5) * 0.3;
         const w = Math.random() * 2 - 1;
         lp1 = 0.84 * lp1 + w * 0.16;
         lp2 = 0.92 * lp2 + lp1 * 0.12;
@@ -231,7 +241,7 @@ export class BallparkAudio {
     const gLow = ctx.createGain();
     gLow.gain.value = 0.48;
     srcA.connect(fLow).connect(gLow).connect(this.crowdSwelGain);
-    srcA.start();
+    srcA.start(0, Math.random() * 12);
 
     // Layer B: Human throat/chatter vowel formant ("oh/ah") with slow LFO sway
     const srcB = ctx.createBufferSource();
@@ -246,7 +256,7 @@ export class BallparkAudio {
     const gMid = ctx.createGain();
     gMid.gain.value = 0.36;
     srcB.connect(fMid).connect(gMid).connect(this.crowdSwelGain);
-    srcB.start();
+    srcB.start(0, Math.random() * 12);
 
     // Layer C: Upper vocal presence / excited voices ("ey/ah") with slow drift
     const srcC = ctx.createBufferSource();
@@ -261,36 +271,60 @@ export class BallparkAudio {
     const gHigh = ctx.createGain();
     gHigh.gain.value = 0.16;
     srcC.connect(fHigh).connect(gHigh).connect(this.crowdSwelGain);
-    srcC.start();
+    srcC.start(0, Math.random() * 12);
 
     // Slow prime-ratio LFOs keep the crowd feeling organically alive (never static!)
     const lfo1 = ctx.createOscillator();
     lfo1.frequency.value = 0.17;
     const lfo1Amt = ctx.createGain();
-    lfo1Amt.gain.value = 135;
+    lfo1Amt.gain.value = 70;
     lfo1.connect(lfo1Amt).connect(fMid.frequency);
     lfo1.start();
 
     const lfo2 = ctx.createOscillator();
     lfo2.frequency.value = 0.11;
     const lfo2Amt = ctx.createGain();
-    lfo2Amt.gain.value = 210;
+    lfo2Amt.gain.value = 110;
     lfo2.connect(lfo2Amt).connect(fHigh.frequency);
     lfo2.start();
 
     const lfoBreath = ctx.createOscillator();
     lfoBreath.frequency.value = 0.09;
     const lfoBreathAmt = ctx.createGain();
-    lfoBreathAmt.gain.value = 0.18;
+    lfoBreathAmt.gain.value = 0.0;
     lfoBreath.connect(lfoBreathAmt).connect(this.crowdSwelGain.gain);
     lfoBreath.start();
 
     this.lfoOscs = [lfo1, lfo2, lfoBreath];
 
     this.crowdSwelGain.connect(crowdHP).connect(crowdLP).connect(this.crowdBus);
-    this.crowdBus.connect(this.masterGain);
+    // Ambience bus: crowd + city bed. Ducked and muffled in the suite, so quiet places sound quiet.
+    this.ambienceLP = ctx.createBiquadFilter();
+    this.ambienceLP.type = 'lowpass';
+    this.ambienceLP.frequency.value = 16000;
+    this.ambienceGain = ctx.createGain();
+    this.ambienceGain.gain.value = 1;
+    this.ambienceLP.connect(this.ambienceGain);
+    this.ambienceGain.connect(this.masterGain);
+    this.crowdBus.connect(this.ambienceLP);
     this.crowdBus.connect(this.reverbSendGain);
     this.crowdBus.gain.value = this.crowdBaseLevel;
+
+    // Distant downtown bed: a low, soft rumble of traffic that drifts up and down on its own
+    const citySrc = ctx.createBufferSource();
+    citySrc.buffer = this.pinkBuffer;
+    citySrc.loop = true;
+    citySrc.playbackRate.value = 0.6;
+    const cityLP = ctx.createBiquadFilter();
+    cityLP.type = 'lowpass';
+    cityLP.frequency.value = 280;
+    const cityHP = ctx.createBiquadFilter();
+    cityHP.type = 'highpass';
+    cityHP.frequency.value = 45;
+    this.cityGain = ctx.createGain();
+    this.cityGain.gain.value = 0.05;
+    citySrc.connect(cityHP).connect(cityLP).connect(this.cityGain).connect(this.ambienceLP);
+    citySrc.start(0, Math.random() * 2.5);
 
     // Warm pink-noise rain / breeze bed (much softer & more natural than white noise)
     const rainSrc = ctx.createBufferSource();
@@ -298,38 +332,108 @@ export class BallparkAudio {
     rainSrc.loop = true;
     const rainBP = ctx.createBiquadFilter();
     rainBP.type = 'bandpass';
-    rainBP.frequency.value = 1350;
+    rainBP.frequency.value = 1100;
     rainBP.Q.value = 0.55;
     this.rainGain = ctx.createGain();
     this.rainGain.gain.value = 0;
-    rainSrc.connect(rainBP).connect(this.rainGain).connect(this.masterGain);
+    rainSrc.connect(rainBP).connect(this.rainGain).connect(this.ambienceLP);
     rainSrc.start();
   }
 
-  /** Periodic organic ballpark background bursts (distant claps, soft swells, faint cheers) */
+  /**
+   * Background ballpark life. Events come at irregular gaps, are sparse when the park is thin,
+   * and stay well under the bed so they read as far-off fans, not a sound effect on a timer.
+   * A separate slow "mood" drifts the bed level so the crowd has lulls and busier spells.
+   */
   private startCrowdLifeLoop() {
     if (this.crowdEventTimer !== null) return;
-    this.crowdEventTimer = window.setInterval(() => {
+    const tick = () => {
+      this.crowdEventTimer = window.setTimeout(tick, 4500 + Math.random() * 11000);
       if (!this.enabled || !this.ctx || !this.masterGain) return;
+      const fill = Math.max(0, Math.min(1, (this.crowdBaseLevel - 0.035) / 0.085));
+      if (Math.random() > 0.35 + fill * 0.45) return; // often nothing happens
       const r = Math.random();
-      if (r < 0.36) {
-        // Distant spontaneous smattering of applause
-        this.spawnApplauseBurst(5 + Math.floor(Math.random() * 6), 0.12 + this.crowdBaseLevel * 0.25, 0.9);
-      } else if (r < 0.58) {
-        // Soft rolling ballpark murmur swell
-        this.spawnVocalSwell(0.14 + this.crowdBaseLevel * 0.2, 520, 880, 1.3);
-      } else if (r < 0.72) {
-        // Faint distant vendor / fan "woo!"
-        this.spawnDistantWoo(0.065);
+      if (r < 0.5) {
+        this.spawnApplauseBurst(3 + Math.floor(Math.random() * (3 + fill * 6)), 0.035 + fill * 0.04, 1.2 + Math.random());
+      } else if (r < 0.94) {
+        this.spawnVocalSwell(0.04 + fill * 0.05, 460 + Math.random() * 120, 700 + Math.random() * 200, 1.6 + Math.random());
+      } else {
+        this.spawnDistantWoo(0.025 + Math.random() * 0.015);
       }
-    }, 3200);
+    };
+    this.crowdEventTimer = window.setTimeout(tick, 3000 + Math.random() * 5000);
+    this.startMoodDrift();
+    this.startCityLife();
   }
 
   private stopCrowdLifeLoop() {
     if (this.crowdEventTimer !== null) {
-      window.clearInterval(this.crowdEventTimer);
+      window.clearTimeout(this.crowdEventTimer);
       this.crowdEventTimer = null;
     }
+    if (this.moodTimer !== null) {
+      window.clearTimeout(this.moodTimer);
+      this.moodTimer = null;
+    }
+    if (this.cityTimer !== null) {
+      window.clearTimeout(this.cityTimer);
+      this.cityTimer = null;
+    }
+  }
+
+  /** The resting crowd level wanders between quiet lulls and busier stretches. */
+  private startMoodDrift() {
+    if (this.moodTimer !== null) return;
+    const drift = () => {
+      this.moodTimer = window.setTimeout(drift, 6000 + Math.random() * 12000);
+      if (!this.ctx || !this.crowdBus || !this.cityGain) return;
+      const now = this.ctx.currentTime;
+      // Do not fight a cheer that is still settling
+      if (now - this.lastCheerAt < 6) return;
+      this.excitement *= 0.5;
+      const r = Math.random();
+      const mood = r < 0.18 ? 0.45 + Math.random() * 0.2 : r < 0.85 ? 0.75 + Math.random() * 0.25 : 1.05 + Math.random() * 0.15;
+      this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel * mood * (1 + this.excitement * 0.4), now, 2.5 + Math.random() * 3);
+      this.cityGain.gain.setTargetAtTime(0.03 + Math.random() * 0.035, now, 4 + Math.random() * 4);
+    };
+    this.moodTimer = window.setTimeout(drift, 5000);
+  }
+
+  /** Rare, far-off cars passing on the streets around the park. */
+  private startCityLife() {
+    if (this.cityTimer !== null) return;
+    const pass = () => {
+      this.cityTimer = window.setTimeout(pass, 14000 + Math.random() * 32000);
+      if (!this.enabled || !this.ctx || !this.pinkBuffer || !this.ambienceLP) return;
+      const ctx = this.ctx;
+      const now = ctx.currentTime;
+      const dur = 3 + Math.random() * 3;
+      const src = ctx.createBufferSource();
+      src.buffer = this.pinkBuffer;
+      src.playbackRate.value = 0.7 + Math.random() * 0.3;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'lowpass';
+      bp.frequency.setValueAtTime(260, now);
+      bp.frequency.linearRampToValueAtTime(520 + Math.random() * 200, now + dur * 0.5);
+      bp.frequency.linearRampToValueAtTime(240, now + dur);
+      const g = ctx.createGain();
+      const peak = 0.03 + Math.random() * 0.03;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + dur * 0.5);
+      g.gain.linearRampToValueAtTime(0.0001, now + dur);
+      const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+      if (pan) {
+        const dir = Math.random() < 0.5 ? -1 : 1;
+        pan.pan.setValueAtTime(-0.7 * dir, now);
+        pan.pan.linearRampToValueAtTime(0.7 * dir, now + dur);
+        src.connect(bp).connect(g).connect(pan).connect(this.ambienceLP);
+      } else {
+        src.connect(bp).connect(g).connect(this.ambienceLP);
+      }
+      src.start(now, Math.random() * 2);
+      src.stop(now + dur + 0.1);
+    };
+    this.cityTimer = window.setTimeout(pass, 8000 + Math.random() * 12000);
   }
 
   private spawnApplauseBurst(count: number, vol: number, spreadSec: number) {
@@ -641,7 +745,7 @@ export class BallparkAudio {
   // --- Crowd Level & Environmental Controls ---
 
   public setCrowdBaseLevel(fillPct: number) {
-    this.crowdBaseLevel = 0.06 + Math.max(0, Math.min(1, fillPct)) * 0.19;
+    this.crowdBaseLevel = 0.035 + Math.max(0, Math.min(1, fillPct)) * 0.085;
     if (this.ctx && this.crowdBus) {
       this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel, this.ctx.currentTime, 0.55);
     }
@@ -649,7 +753,7 @@ export class BallparkAudio {
 
   public setRainLevel(level: number) {
     if (!this.ctx || !this.rainGain) return;
-    this.rainGain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.34, this.ctx.currentTime, 0.35);
+    this.rainGain.gain.setTargetAtTime(Math.max(0, Math.min(1, level)) * 0.2, this.ctx.currentTime, 0.35);
   }
 
   // --- Rich Layered Baseball Sound Effects ---
@@ -815,12 +919,17 @@ export class BallparkAudio {
     if (!this.enabled || !this.ctx || !this.crowdBus) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
-    const amt = Math.max(0.25, Math.min(1.0, intensity));
+    // Back-to-back cheers come out smaller; each one varies a little so none sound identical
+    const sinceLast = now - this.lastCheerAt;
+    const repeatDamp = sinceLast < 3 ? 0.55 : sinceLast < 8 ? 0.8 : 1;
+    this.lastCheerAt = now;
+    const amt = Math.max(0.2, Math.min(1.0, intensity)) * repeatDamp * (0.85 + Math.random() * 0.25);
+    this.excitement = Math.min(1, this.excitement + amt * 0.5);
 
-    // Lift formant bed with bright roaring vocal resonance
+    // Lift the bed, then let it settle back slowly like a real crowd does
     this.crowdBus.gain.cancelScheduledValues(now);
-    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel + amt * 0.42, now, 0.18);
-    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel, now + 2.4 + amt * 1.1, 1.0);
+    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel + amt * 0.26, now, 0.2);
+    this.crowdBus.gain.setTargetAtTime(this.crowdBaseLevel * (1 + this.excitement * 0.25), now + 1.8 + amt * 1.4, 1.6);
     if (this.crowdFormantMid) {
       this.crowdFormantMid.frequency.setTargetAtTime(840 + amt * 220, now, 0.25);
       this.crowdFormantMid.frequency.setTargetAtTime(640, now + 2.5, 1.1);
@@ -831,17 +940,17 @@ export class BallparkAudio {
     }
 
     // Layered human roar swells
-    this.spawnVocalSwell(0.32 * amt, 420, 980, 1.9);
-    window.setTimeout(() => this.spawnVocalSwell(0.24 * amt, 540, 1220, 1.7), 180);
+    this.spawnVocalSwell(0.22 * amt, 420, 900 + Math.random() * 160, 1.9 + Math.random() * 0.6);
+    window.setTimeout(() => this.spawnVocalSwell(0.15 * amt, 520, 1100, 1.7), 140 + Math.random() * 120);
 
     // Authentic stereo handclap shower (sounds like real hands erupting!)
-    this.spawnApplauseBurst(Math.round(14 + amt * 18), 0.24 * amt, 2.1);
+    this.spawnApplauseBurst(Math.round(10 + amt * 16), 0.16 * amt, 2.0 + Math.random() * 0.8);
 
     // Excited fan "woo!" voices scattered through the roar
-    this.spawnDistantWoo(0.11 * amt);
+    if (Math.random() < 0.5) this.spawnDistantWoo(0.05 * amt);
     if (amt >= 0.72) {
-      window.setTimeout(() => this.spawnDistantWoo(0.12 * amt), 340);
-      window.setTimeout(() => this.spawnApplauseBurst(12, 0.18 * amt, 1.4), 950);
+      window.setTimeout(() => this.spawnDistantWoo(0.05 * amt), 300 + Math.random() * 300);
+      window.setTimeout(() => this.spawnApplauseBurst(10, 0.12 * amt, 1.6), 900 + Math.random() * 400);
     }
     // Stadium celebratory horn on home runs / sellouts
     if (amt >= 0.92) {
@@ -891,7 +1000,7 @@ export class BallparkAudio {
     f.Q.value = 2.9;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.001, now);
-    g.gain.linearRampToValueAtTime(0.36, now + 0.18);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.18);
     g.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
     src.connect(f).connect(g).connect(this.masterGain);
     if (this.reverbSendGain) g.connect(this.reverbSendGain);
@@ -1008,6 +1117,10 @@ export class BallparkAudio {
   public playTrafficHorn() {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
+    if (now - this.lastHornAt < 25) return; // a horn now and then, never a pattern
+    this.lastHornAt = now;
+    const far = 0.4 + Math.random() * 0.6;
+    const len = 0.18 + Math.random() * 0.3;
     [358, 454].forEach((freq) => {
       if (!this.ctx || !this.masterGain) return;
       const osc = this.ctx.createOscillator();
@@ -1015,16 +1128,17 @@ export class BallparkAudio {
       osc.frequency.value = freq;
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 920;
+      filter.frequency.value = 520 + (1 - far) * 300;
       const g = this.ctx.createGain();
+      const v = 0.02 * (1.2 - far);
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.048, now + 0.025);
-      g.gain.setValueAtTime(0.048, now + 0.24);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+      g.gain.linearRampToValueAtTime(v, now + 0.03);
+      g.gain.setValueAtTime(v, now + len);
+      g.gain.exponentialRampToValueAtTime(0.001, now + len + 0.14);
       osc.connect(filter).connect(g).connect(this.masterGain);
       if (this.reverbSendGain) g.connect(this.reverbSendGain);
       osc.start(now);
-      osc.stop(now + 0.38);
+      osc.stop(now + len + 0.16);
     });
   }
 
@@ -1122,7 +1236,9 @@ export class BallparkAudio {
 
   public setSuiteAmbience(inSuite: boolean) {
     if (!this.ctx || !this.masterGain || !this.enabled) return;
-    this.masterGain.gain.setTargetAtTime(inSuite ? 0.28 : 0.44, this.ctx.currentTime, 0.25);
+    const now = this.ctx.currentTime;
+    this.ambienceGain?.gain.setTargetAtTime(inSuite ? 0.35 : 1, now, 0.6);
+    this.ambienceLP?.frequency.setTargetAtTime(inSuite ? 900 : 16000, now, 0.4);
   }
 
   public playWalkieAlert() {
