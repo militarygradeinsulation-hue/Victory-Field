@@ -14,7 +14,7 @@ import {
   Video,
 } from 'lucide-react';
 import type { DailyBusinessPulse, LossIssueItem } from '../data/liveEvents';
-import type { CameraFollowStyle } from '../types/stadium';
+import type { CameraFollowPrefs, CameraFollowStyle } from '../types/stadium';
 import { formatMoney } from '../data/franchiseData';
 
 interface LiveBusinessHudProps {
@@ -24,8 +24,10 @@ interface LiveBusinessHudProps {
   weatherLabel: string;
   sessionLostCash: number;
   followStyle: CameraFollowStyle;
+  followPrefs: CameraFollowPrefs;
   boardScore?: number;
   onChangeFollowStyle: (style: CameraFollowStyle) => void;
+  onChangeFollowPrefs: (patch: Partial<CameraFollowPrefs>) => void;
   onCycleNextIssue: () => void;
   onInspectIssue: (issue: LossIssueItem) => void;
   onOpenOffice: () => void;
@@ -56,8 +58,10 @@ export function LiveBusinessHud({
   weatherLabel,
   sessionLostCash,
   followStyle,
+  followPrefs,
   boardScore,
   onChangeFollowStyle,
+  onChangeFollowPrefs,
   onCycleNextIssue,
   onInspectIssue,
   onOpenOffice,
@@ -280,14 +284,30 @@ export function LiveBusinessHud({
           </div>
           <div className="grid grid-cols-3 gap-1">
             {([
-              ['broadcast', 'Game'],
+              ['off', 'Free'],
+              ['glance', 'Glance'],
+              ['homeruns', 'HRs Only'],
+              ['broadcast', 'TV'],
               ['bottlenecks', 'Issues'],
-              ['tour', 'Both'],
+              ['tour', 'Director'],
             ] as [CameraFollowStyle, string][]).map(([style, label]) => (
               <button
                 key={style}
                 type="button"
                 onClick={() => onChangeFollowStyle(style)}
+                title={
+                  style === 'off'
+                    ? 'Free camera: never moves or chases the ball'
+                    : style === 'glance'
+                      ? 'Keep camera position fixed, gently turn toward play'
+                      : style === 'homeruns'
+                        ? 'Only track Home Runs'
+                        : style === 'broadcast'
+                          ? 'Follow balls in play with TV framing'
+                          : style === 'bottlenecks'
+                            ? 'Focus on live concourse & road bottlenecks'
+                            : 'Director: follow live hits AND active bottlenecks'
+                }
                 className={`rounded-md py-1 text-[10px] font-semibold transition ${
                   followStyle === style
                     ? 'bg-[#164030] text-[#fef3c7] ring-1 ring-[#d4a34b]'
@@ -297,6 +317,32 @@ export function LiveBusinessHud({
                 {label}
               </button>
             ))}
+          </div>
+          <div className="mt-1.5 flex items-center justify-between gap-1 border-t border-white/8 pt-1.5 text-[9.5px]">
+            <button
+              type="button"
+              onClick={() => onChangeFollowPrefs({ returnAfterPlay: !followPrefs.returnAfterPlay })}
+              title="Snap back to your previous preset after each ball lands, or keep your current view"
+              className={`rounded px-1.5 py-0.5 font-medium transition ${
+                followPrefs.returnAfterPlay
+                  ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                  : 'bg-white/6 text-white/65 hover:text-white'
+              }`}
+            >
+              {followPrefs.returnAfterPlay ? 'Auto-Return: On' : 'Auto-Return: Off'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const order: ('snappy' | 'smooth' | 'cinematic')[] = ['snappy', 'smooth', 'cinematic'];
+                const next = order[(order.indexOf(followPrefs.smoothness) + 1) % order.length];
+                onChangeFollowPrefs({ smoothness: next });
+              }}
+              title="Cycle camera motion glide speed"
+              className="rounded bg-white/6 px-1.5 py-0.5 font-medium text-white/75 transition hover:bg-white/12 hover:text-white capitalize"
+            >
+              Glide: {followPrefs.smoothness}
+            </button>
           </div>
         </div>
 

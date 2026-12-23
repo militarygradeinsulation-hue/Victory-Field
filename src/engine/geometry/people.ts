@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /**
  * High-detail procedural human builder for concession patrons, team store
@@ -59,13 +60,12 @@ interface HumanGeos {
 }
 
 function shapeHeadGeo(): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(0.42, 16, 14);
+  const g = new THREE.SphereGeometry(0.42, 10, 8);
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
     const y = pos.getY(i);
     let z = pos.getZ(i);
-    // Taper jawline and chin for an authentic human silhouette instead of a round ball
     if (y < 0) {
       const t = Math.min(1, -y / 0.42);
       x *= 1 - t * 0.24;
@@ -81,25 +81,24 @@ function shapeHeadGeo(): THREE.BufferGeometry {
 }
 
 function shapeTorsoGeo(): THREE.BufferGeometry {
-  // Lathe profile from waist (y = 0) up to shoulders (y = 1.65)
   const pts = [
     new THREE.Vector2(0.01, 0.0),
     new THREE.Vector2(0.48, 0.02),
     new THREE.Vector2(0.46, 0.38),
     new THREE.Vector2(0.51, 0.85),
     new THREE.Vector2(0.60, 1.32),
-    new THREE.Vector2(0.56, 1.56),
+    new THREE.Vector2(0.55, 1.56),
     new THREE.Vector2(0.26, 1.66),
     new THREE.Vector2(0.01, 1.68),
   ];
-  const g = new THREE.LatheGeometry(pts, 14);
+  const g = new THREE.LatheGeometry(pts, 9);
   g.scale(1.08, 1.0, 0.68);
   g.computeVertexNormals();
   return g;
 }
 
 function createCurvedBrim(): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(0.66, 0.05, 0.46, 6, 1, 3);
+  const g = new THREE.BoxGeometry(0.66, 0.05, 0.46, 3, 1, 2);
   const pos = g.getAttribute('position') as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -158,43 +157,43 @@ function getAssets() {
     const shadow = new THREE.PlaneGeometry(2.1, 1.85);
     shadow.rotateX(-Math.PI / 2);
 
-    const upperArm = new THREE.CapsuleGeometry(0.16, 0.56, 4, 10);
+    const upperArm = new THREE.CapsuleGeometry(0.16, 0.56, 2, 6);
     upperArm.translate(0, -0.34, 0);
-    const forearm = new THREE.CapsuleGeometry(0.13, 0.56, 4, 10);
+    const forearm = new THREE.CapsuleGeometry(0.13, 0.56, 2, 6);
     forearm.translate(0, -0.32, 0);
-    const thigh = new THREE.CapsuleGeometry(0.22, 0.72, 4, 10);
+    const thigh = new THREE.CapsuleGeometry(0.22, 0.72, 2, 6);
     thigh.translate(0, -0.44, 0);
-    const calf = new THREE.CapsuleGeometry(0.17, 0.74, 4, 10);
+    const calf = new THREE.CapsuleGeometry(0.17, 0.74, 2, 6);
     calf.translate(0, -0.45, 0);
 
     cachedGeos = {
       torso: shapeTorsoGeo(),
-      pelvis: new THREE.CapsuleGeometry(0.46, 0.24, 4, 10).scale(1.06, 0.85, 0.74),
-      neck: new THREE.CylinderGeometry(0.15, 0.19, 0.34, 10),
+      pelvis: new THREE.CapsuleGeometry(0.46, 0.24, 2, 7).scale(1.06, 0.85, 0.74),
+      neck: new THREE.CylinderGeometry(0.15, 0.19, 0.34, 7),
       head: shapeHeadGeo(),
-      nose: new THREE.ConeGeometry(0.055, 0.15, 6).rotateX(Math.PI / 2),
-      ear: new THREE.SphereGeometry(0.085, 8, 6).scale(0.55, 1.0, 0.9),
-      eye: new THREE.SphereGeometry(0.045, 6, 5),
-      hairShort: new THREE.SphereGeometry(0.43, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.54).scale(0.95, 0.92, 1.04),
-      hairBack: new THREE.CapsuleGeometry(0.16, 0.32, 4, 8),
-      capCrown: new THREE.SphereGeometry(0.45, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.45).scale(0.96, 0.86, 1.04),
+      nose: new THREE.ConeGeometry(0.055, 0.15, 4).rotateX(Math.PI / 2),
+      ear: new THREE.BoxGeometry(0.09, 0.15, 0.11),
+      eye: new THREE.BoxGeometry(0.075, 0.065, 0.05),
+      hairShort: new THREE.SphereGeometry(0.43, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.54).scale(0.95, 0.92, 1.04),
+      hairBack: new THREE.CapsuleGeometry(0.16, 0.32, 2, 5),
+      capCrown: new THREE.SphereGeometry(0.45, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.45).scale(0.96, 0.86, 1.04),
       capBrim: createCurvedBrim(),
-      capButton: new THREE.SphereGeometry(0.05, 6, 5),
+      capButton: new THREE.BoxGeometry(0.08, 0.05, 0.08),
       upperArm,
       forearm,
-      hand: new THREE.SphereGeometry(0.135, 8, 6).scale(0.92, 1.12, 0.78),
+      hand: new THREE.SphereGeometry(0.135, 6, 4).scale(0.92, 1.12, 0.78),
       thigh,
       calf,
-      shoeUpper: new THREE.CapsuleGeometry(0.16, 0.34, 4, 8).rotateX(Math.PI / 2).scale(1.02, 0.78, 1.12),
+      shoeUpper: new THREE.CapsuleGeometry(0.16, 0.34, 2, 6).rotateX(Math.PI / 2).scale(1.02, 0.78, 1.12),
       shoeSole: new THREE.BoxGeometry(0.32, 0.09, 0.64),
-      collar: new THREE.TorusGeometry(0.24, 0.045, 6, 14).rotateX(Math.PI / 2),
-      belt: new THREE.CylinderGeometry(0.5, 0.5, 0.14, 14).scale(1.05, 1.0, 0.7),
+      collar: new THREE.TorusGeometry(0.24, 0.045, 4, 8).rotateX(Math.PI / 2),
+      belt: new THREE.CylinderGeometry(0.5, 0.5, 0.14, 9).scale(1.05, 1.0, 0.7),
       apron: new THREE.BoxGeometry(0.94, 1.38, 0.12),
-      cup: new THREE.CylinderGeometry(0.15, 0.11, 0.42, 10),
-      straw: new THREE.CylinderGeometry(0.015, 0.015, 0.25, 6),
+      cup: new THREE.CylinderGeometry(0.15, 0.11, 0.42, 7),
+      straw: new THREE.CylinderGeometry(0.015, 0.015, 0.25, 4),
       phone: new THREE.BoxGeometry(0.16, 0.28, 0.03),
       tray: new THREE.BoxGeometry(0.56, 0.12, 0.34),
-      hotdog: new THREE.CapsuleGeometry(0.07, 0.32, 3, 6).rotateZ(Math.PI / 2),
+      hotdog: new THREE.CapsuleGeometry(0.07, 0.32, 2, 5).rotateZ(Math.PI / 2),
       shadow,
       sunglasses: new THREE.BoxGeometry(0.52, 0.13, 0.18),
     };
@@ -237,13 +236,32 @@ export interface RealisticPersonOptions {
   seed: number;
   role?: 'patron' | 'worker';
   scale?: number;
+  preserveLimbs?: boolean;
+}
+
+export interface ArticulatedLimbRefs {
+  rig: THREE.Group;
+  head: THREE.Group;
+  legL: THREE.Group;
+  legR: THREE.Group;
+  armL: THREE.Group;
+  armR: THREE.Group;
+  hasCup: boolean;
+  hasPhone: boolean;
+  hasTray: boolean;
+  hasBag: boolean;
 }
 
 /**
  * Builds an anatomically proportioned, sculpted human figure grounded flush at y = 0.
  * Scale matches Victory Field's ballpark proportions (~5.3 units tall for an adult).
  */
-export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: RealisticPersonOptions): THREE.Group {
+export function buildRealisticPerson({
+  seed,
+  role = 'patron',
+  scale = 1.0,
+  preserveLimbs = false,
+}: RealisticPersonOptions): THREE.Group {
   const { G, M } = getAssets();
   const root = new THREE.Group();
   let s = (Math.abs(seed) * 9301 + 49297) % 233280;
@@ -279,9 +297,11 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
   root.add(rig);
 
   // Legs + sculpted sneakers (feet planted flush at y = 0)
-  const stride = isWorker ? 0 : (rnd() - 0.5) * 0.14;
+  const legGroups: THREE.Group[] = [];
+  const stride = preserveLimbs || isWorker ? 0 : (rnd() - 0.5) * 0.14;
   for (const side of [-1, 1]) {
     const leg = new THREE.Group();
+    leg.name = side === -1 ? 'legL' : 'legR';
     leg.position.set(side * 0.25, 2.02, 0);
     leg.rotation.x = side * stride;
 
@@ -302,6 +322,7 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
     leg.add(sole);
 
     rig.add(leg);
+    legGroups.push(leg);
   }
 
   // Pelvis & belt
@@ -391,8 +412,15 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
   }
 
   // Articulated arms with natural bends and ballpark props
+  const armGroups: THREE.Group[] = [];
+  const hasCup = !isWorker && propRoll > 0.62;
+  const hasPhone = !isWorker && propRoll > 0.42 && propRoll <= 0.62;
+  const hasTray = !isWorker && propRoll > 0.24 && propRoll <= 0.42;
+  const hasBag = !isWorker && propRoll > 0.10 && propRoll <= 0.24;
+
   for (const side of [-1, 1]) {
     const shoulder = new THREE.Group();
+    shoulder.name = side === -1 ? 'armL' : 'armR';
     shoulder.position.set(side * 0.68, 3.74, 0.02);
 
     const upper = new THREE.Mesh(G.upperArm, topMat);
@@ -411,8 +439,7 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
     if (isWorker) {
       shoulder.rotation.set(-0.42, 0, side * 0.14);
       elbow.rotation.set(-0.78, 0, -side * 0.16);
-    } else if (side === 1 && propRoll > 0.62) {
-      // Holding a souvenir stadium soda cup with straw
+    } else if (side === 1 && hasCup) {
       shoulder.rotation.set(-0.32, 0, 0.16);
       elbow.rotation.set(-1.12, 0, -0.22);
       const cup = new THREE.Mesh(G.cup, M.cup);
@@ -423,16 +450,14 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
       straw.position.set(0, -0.45, 0.2);
       straw.rotation.x = 0.15;
       elbow.add(straw);
-    } else if (side === 1 && propRoll > 0.42) {
-      // Checking phone in queue
+    } else if (side === 1 && hasPhone) {
       shoulder.rotation.set(-0.28, 0, 0.12);
       elbow.rotation.set(-1.18, 0, -0.26);
       const phone = new THREE.Mesh(G.phone, M.phone);
       phone.position.set(-0.04, -0.76, 0.12);
       phone.rotation.x = 0.4;
       elbow.add(phone);
-    } else if (side === -1 && propRoll > 0.24 && propRoll <= 0.42) {
-      // Carrying a hot dog tray
+    } else if (side === -1 && hasTray) {
       shoulder.rotation.set(-0.34, 0, -0.14);
       elbow.rotation.set(-1.1, 0, 0.24);
       const tray = new THREE.Mesh(G.tray, M.tray);
@@ -443,6 +468,13 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
       dog.position.set(0.08, -0.7, 0.28);
       dog.rotation.y = Math.PI / 2;
       elbow.add(dog);
+    } else if (side === 1 && hasBag) {
+      // Souvenir OT Team Store shopping bag carried by handle
+      shoulder.rotation.set(0.04, 0, 0.14);
+      elbow.rotation.set(-0.18, 0, 0);
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.28), M.workerCap);
+      bag.position.set(0.14, -1.06, 0.04);
+      elbow.add(bag);
     } else {
       shoulder.rotation.set((rnd() - 0.5) * 0.12, 0, side * 0.14);
       elbow.rotation.set(-0.24 - rnd() * 0.22, 0, 0);
@@ -450,6 +482,71 @@ export function buildRealisticPerson({ seed, role = 'patron', scale = 1.0 }: Rea
 
     shoulder.add(elbow);
     rig.add(shoulder);
+    armGroups.push(shoulder);
+  }
+
+  // Collapse static child meshes by material
+  const collapseGroupByMaterial = (target: THREE.Group, skipSet?: Set<THREE.Object3D>) => {
+    target.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(target.matrixWorld).invert();
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const toRemove: THREE.Object3D[] = [];
+    const rel = new THREE.Matrix4();
+
+    const walk = (obj: THREE.Object3D) => {
+      if (skipSet?.has(obj)) return;
+      for (const ch of [...obj.children]) {
+        if (skipSet?.has(ch)) continue;
+        if ((ch as THREE.Mesh).isMesh) {
+          const m = ch as THREE.Mesh;
+          const mat = m.material as THREE.Material;
+          const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+          g.deleteAttribute('uv');
+          if (!g.getAttribute('normal')) g.computeVertexNormals();
+          rel.multiplyMatrices(inv, m.matrixWorld);
+          g.applyMatrix4(rel);
+          const list = byMat.get(mat);
+          if (list) list.push(g);
+          else byMat.set(mat, [g]);
+          toRemove.push(m);
+        } else {
+          walk(ch);
+          toRemove.push(ch);
+        }
+      }
+    };
+    walk(target);
+    for (const o of toRemove) o.parent?.remove(o);
+    byMat.forEach((geos, mat) => {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (merged) target.add(new THREE.Mesh(merged, mat));
+    });
+  };
+
+  if (preserveLimbs) {
+    collapseGroupByMaterial(headG);
+    collapseGroupByMaterial(legGroups[0]);
+    collapseGroupByMaterial(legGroups[1]);
+    collapseGroupByMaterial(armGroups[0]);
+    collapseGroupByMaterial(armGroups[1]);
+    const skip = new Set<THREE.Object3D>([headG, legGroups[0], legGroups[1], armGroups[0], armGroups[1]]);
+    collapseGroupByMaterial(rig, skip);
+    root.userData.limbs = {
+      rig,
+      head: headG,
+      legL: legGroups[0],
+      legR: legGroups[1],
+      armL: armGroups[0],
+      armR: armGroups[1],
+      hasCup,
+      hasPhone,
+      hasTray,
+      hasBag,
+    } satisfies ArticulatedLimbRefs;
+  } else {
+    collapseGroupByMaterial(headG);
+    collapseGroupByMaterial(rig, new Set<THREE.Object3D>([headG]));
   }
 
   return root;

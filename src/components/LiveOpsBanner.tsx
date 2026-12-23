@@ -3,10 +3,14 @@ import {
   Car,
   CloudRain,
   Construction,
+  DollarSign,
   MapPin,
+  Music,
   PackagePlus,
+  Sparkles,
   Users,
   Volume2,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { LiveOpsCrisis } from '../types/franchise';
@@ -38,8 +42,8 @@ export function LiveOpsBanner({
 }: LiveOpsBannerProps) {
   if (!crisis) return null;
 
-  const canQuick = cash >= crisis.quickCost;
-  const canFull = cash >= crisis.fullCost;
+  const canQuick = crisis.quickCost <= 0 || cash >= crisis.quickCost;
+  const canFull = crisis.fullCost <= 0 || cash >= crisis.fullCost;
 
   const Icon =
     crisis.kind === 'traffic'
@@ -50,7 +54,15 @@ export function LiveOpsBanner({
           ? Users
           : crisis.kind === 'weather'
             ? CloudRain
-            : AlertTriangle;
+            : crisis.kind === 'sponsor_bid'
+              ? DollarSign
+              : crisis.kind === 'vip_suite'
+                ? Sparkles
+                : crisis.kind === 'entertainment'
+                  ? Music
+                  : crisis.kind === 'facilities'
+                    ? Wrench
+                    : AlertTriangle;
 
   return (
     <div

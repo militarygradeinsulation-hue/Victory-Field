@@ -2,6 +2,7 @@ import type {
   ChallengeItem,
   FranchiseState,
   LiveOpsCrisis,
+  LiveOpsCrisisKind,
   ScoreHistoryEntry,
   TrafficCondition,
 } from '../types/franchise';
@@ -392,102 +393,235 @@ export function generateRandomBottleneck(
   franchise: FranchiseState,
   hour: number,
   weather: WeatherMode,
+  recentKinds: LiveOpsCrisisKind[] = [],
 ): LiveOpsCrisis {
   const id = `crisis-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
-  const roll = Math.random();
   const rushBias = (hour >= 15.5 && hour <= 19.5) || (hour >= 7 && hour <= 9.5);
   const stands = franchise.liveStands ?? [];
   const lowStand = [...stands].sort((a, b) => a.inventoryPct - b.inventoryPct)[0];
+  const busyStand = [...stands].sort((a, b) => b.queueMin - a.queueMin)[0];
+  const merchStand = stands.find((s) => s.kind === 'merch') ?? lowStand;
+  const foodStand = stands.find((s) => s.kind === 'food') ?? busyStand ?? lowStand;
 
-  if (roll < (rushBias ? 0.30 : 0.18)) {
-    return {
-      id,
-      kind: 'traffic',
-      title: 'Rush Hour Gridlock on West St',
-      prompt: 'Inbound fans are backed up 18 min past the White River bridge. Open express shuttle lanes?',
-      hint: 'Opening the shuttle keeps fan buzz steady and avoids late arrivals missing 1st-inning concessions.',
-      quickLabel: 'Signal Timing ($1.5k)',
-      quickCost: 1500,
-      fullLabel: 'Express Shuttles ($4.2k)',
-      fullCost: 4200,
-      secondsLeft: 28,
-      trafficDelta: -0.35,
-    };
+  const recentSet = new Set(recentKinds.slice(-3));
+  const roadCooldownActive = recentKinds
+    .slice(-5)
+    .some((k) => k === 'traffic' || k === 'construction');
+
+  interface Candidate {
+    kind: LiveOpsCrisisKind;
+    weight: number;
+    build: () => LiveOpsCrisis;
   }
 
-  if (roll < 0.44) {
-    return {
-      id,
-      kind: 'construction',
-      title: 'Construction Bottleneck — W. Maryland',
-      prompt: 'Utility crew closed two eastbound lanes outside the front gate, stalling deliveries & rideshares.',
-      hint: 'Divert rideshares to Washington St or hire flaggers to clear gate access before queues spill over.',
-      quickLabel: 'Reroute Signs ($2k)',
-      quickCost: 2000,
-      fullLabel: 'Flaggers + Escort ($5k)',
-      fullCost: 5000,
-      secondsLeft: 30,
-      trafficDelta: -0.28,
-    };
-  }
-
-  if (roll < 0.64) {
-    const picked = lowStand ?? stands[0];
-    return {
-      id,
+  const candidates: Candidate[] = [
+    {
+      kind: 'sponsor_bid',
+      weight: 20,
+      build: () => ({
+        id,
+        kind: 'sponsor_bid',
+        title: 'Live Outfield Ribbon Ad Bid',
+        prompt: 'A downtown Indy restaurant group wants tonight’s outfield LED slot & 7th-inning promo spot.',
+        hint: 'Take the quick digital spot for instant cash, or bundle suite sampling for higher Buzz too.',
+        quickLabel: 'LED Spot (+$6.5k)',
+        quickCost: 0,
+        cashRewardQuick: 6500,
+        buzzDeltaQuick: 2,
+        fullLabel: 'Bundle Promo (-$2k / +$11k)',
+        fullCost: 2000,
+        cashRewardFull: 11000,
+        buzzDeltaFull: 5,
+        secondsLeft: 28,
+      }),
+    },
+    {
+      kind: 'vip_suite',
+      weight: 18,
+      build: () => ({
+        id,
+        kind: 'vip_suite',
+        title: 'Luxury Suite Last-Minute Inquiry',
+        prompt: 'A visiting executive team asked to book an open Victory Field hospitality deck tonight.',
+        hint: 'Clear a standard suite package now or splurge on catering for big profit and reputation.',
+        quickLabel: 'Standard Suite (+$5.2k)',
+        quickCost: 0,
+        cashRewardQuick: 5200,
+        buzzDeltaQuick: 2,
+        fullLabel: 'Catered VIP (-$2.5k / +$9.8k)',
+        fullCost: 2500,
+        cashRewardFull: 9800,
+        buzzDeltaFull: 5,
+        secondsLeft: 28,
+      }),
+    },
+    {
+      kind: 'entertainment',
+      weight: 18,
+      build: () => ({
+        id,
+        kind: 'entertainment',
+        title: '7th-Inning Fan Energy Cue',
+        prompt: 'The lower bowl is ready for a spark—Rowdie wants to launch the T-shirt cannon & organ rally!',
+        hint: 'Run the live fan cam + organ riff free for +3 Buzz, or fire the full T-shirt blitz for +6 Buzz.',
+        quickLabel: 'Organ + Cam ($0)',
+        quickCost: 0,
+        buzzDeltaQuick: 3,
+        fullLabel: 'T-Shirt Blitz ($2.6k)',
+        fullCost: 2600,
+        buzzDeltaFull: 6,
+        secondsLeft: 26,
+      }),
+    },
+    {
+      kind: 'concession_rush',
+      weight: 18,
+      build: () => {
+        const target = foodStand ?? { id: 'food-burger', name: 'Indy Burger Kitchen', kind: 'food' as const };
+        return {
+          id,
+          kind: 'concession_rush',
+          standId: target.id,
+          standName: target.name,
+          title: `Grill & Beverage Rush: ${target.name}`,
+          prompt: `Between-innings surge pushed lines at ${target.name} past 8 minutes. Fans want fresh burgers & cold drinks!`,
+          hint: 'Pre-batch baskets & tap lines now or bring in an express runner crew to cash in on peak demand.',
+          quickLabel: 'Batch Prep ($1.8k)',
+          quickCost: 1800,
+          fullLabel: 'Runner Crew ($4.2k)',
+          fullCost: 4200,
+          secondsLeft: 26,
+        };
+      },
+    },
+    {
+      kind: 'merch_low',
+      weight: 16,
+      build: () => {
+        const target = merchStand ?? { id: 'merch-hotcorner', name: 'Hot Corner Gift Shop', kind: 'merch' as const };
+        return {
+          id,
+          kind: 'merch_low',
+          standId: target.id,
+          standName: target.name,
+          title: `Hot Item Running Low: ${target.name}`,
+          prompt: 'Home caps, City Connect jerseys, and Rowdie plushies are flying off the outdoor racks.',
+          hint: 'Pull reserve stock from storage before peak 6th-inning shopping hits.',
+          quickLabel: 'Cart Restock ($2.1k)',
+          quickCost: 2100,
+          fullLabel: 'Full Merch Drop ($4.8k)',
+          fullCost: 4800,
+          secondsLeft: 26,
+        };
+      },
+    },
+    {
+      kind: 'facilities',
+      weight: 14,
+      build: () => ({
+        id,
+        kind: 'facilities',
+        title: 'Right-Field Gate Scanner Lag',
+        prompt: 'Two ticket scanners at the Sun King gate slowed down right as walk-up fans arrived.',
+        hint: 'Swap handheld tablets or open an express QR lane so gate lines stay crisp.',
+        quickLabel: 'Reset Scanners ($1.2k)',
+        quickCost: 1200,
+        buzzDeltaQuick: 2,
+        fullLabel: 'Express Gate Lane ($3.2k)',
+        fullCost: 3200,
+        buzzDeltaFull: 4,
+        secondsLeft: 27,
+      }),
+    },
+    {
       kind: 'no_show',
-      standId: picked?.id,
-      standName: picked?.name ?? 'Main Concourse',
-      title: 'Staff No-Show Alert',
-      prompt: `2 shift workers called out at ${picked?.name ?? 'Main Concourse'}. Wait times are climbing fast!`,
-      hint: 'Assign a free reserve shift or pay on-call temp staff so concession lines stay under 6 minutes.',
-      quickLabel: 'Overtime Shift ($1.8k)',
-      quickCost: 1800,
-      fullLabel: 'Temp Agency Crew ($4.6k)',
-      fullCost: 4600,
-      secondsLeft: 26,
-      shiftDelta: 1,
-    };
-  }
-
-  if (roll < 0.80) {
-    const nextW = pickSeasonalWeather(getSeasonForDay(franchise.day), weather);
-    const meta = WEATHER_META[nextW];
-    return {
-      id,
+      weight: 14,
+      build: () => {
+        const picked = busyStand ?? lowStand ?? stands[0];
+        return {
+          id,
+          kind: 'no_show',
+          standId: picked?.id,
+          standName: picked?.name ?? 'Main Concourse',
+          title: 'Concourse Shift Coverage',
+          prompt: `2 shift workers called out at ${picked?.name ?? 'Main Concourse'}. Wait times are creeping up.`,
+          hint: 'Assign a free reserve shift or bring in an on-call relief crew.',
+          quickLabel: 'Overtime Shift ($1.6k)',
+          quickCost: 1600,
+          fullLabel: 'On-Call Crew ($4.0k)',
+          fullCost: 4000,
+          secondsLeft: 26,
+          shiftDelta: 1,
+        };
+      },
+    },
+    {
       kind: 'weather',
-      title: `Incoming ${meta.label}!`,
-      prompt: `Visibility dropping to ${meta.visibility}. Road grip at ${Math.round(meta.roadFriction * 100)}% — fans shifting to covered stands.`,
-      hint: 'Deploy ponchos, salt crews, or heaters now to protect attendance and boost hot-food sales during the front.',
-      quickLabel: 'Prep Gates ($2.2k)',
-      quickCost: 2200,
-      fullLabel: 'Weather Blitz ($5.5k)',
-      fullCost: 5500,
-      secondsLeft: 28,
-      weatherEffect: nextW,
-      roadFrictionLabel: meta.frictionLabel,
-    };
-  }
+      weight: 12,
+      build: () => {
+        const nextW = pickSeasonalWeather(getSeasonForDay(franchise.day), weather);
+        const meta = WEATHER_META[nextW];
+        return {
+          id,
+          kind: 'weather',
+          title: `Incoming ${meta.label}!`,
+          prompt: `Visibility shifting to ${meta.visibility}. Fans are moving toward covered concourse stands.`,
+          hint: 'Prep gates and warm concession stations early to keep attendance steady.',
+          quickLabel: 'Prep Gates ($2.0k)',
+          quickCost: 2000,
+          fullLabel: 'Weather Blitz ($4.8k)',
+          fullCost: 4800,
+          secondsLeft: 28,
+          weatherEffect: nextW,
+          roadFrictionLabel: meta.frictionLabel,
+        };
+      },
+    },
+    {
+      kind: 'traffic',
+      weight: roadCooldownActive ? 0 : rushBias ? 7 : 4,
+      build: () => ({
+        id,
+        kind: 'traffic',
+        title: 'West St Signal Timing Backup',
+        prompt: 'Evening bridge flow tightened along West St near Victory Field’s main garage approach.',
+        hint: 'Sync downtown green waves or add a traffic officer at the Maryland St turn.',
+        quickLabel: 'Signal Sync ($1.5k)',
+        quickCost: 1500,
+        fullLabel: 'Intersection Crew ($3.8k)',
+        fullCost: 3800,
+        secondsLeft: 28,
+        trafficDelta: -0.32,
+      }),
+    },
+    {
+      kind: 'construction',
+      weight: roadCooldownActive ? 0 : 4,
+      build: () => ({
+        id,
+        kind: 'construction',
+        title: 'Curb Lane Utility Work — W. Maryland',
+        prompt: 'A utility crew cones off one lane near the east corner, slowing rideshare drop-offs.',
+        hint: 'Post clear rideshare pickup signage or station an usher to keep curbs moving.',
+        quickLabel: 'Curb Signage ($1.8k)',
+        quickCost: 1800,
+        fullLabel: 'Drop-Off Marshal ($4.2k)',
+        fullCost: 4200,
+        secondsLeft: 28,
+        trafficDelta: -0.28,
+      }),
+    },
+  ];
 
-  // Classic merch / concession shortage
-  const target = lowStand ?? { id: 'merch-hotcorner', name: 'Hot Corner Gift Shop', kind: 'merch' as const };
-  const isMerch = target.kind === 'merch';
-  return {
-    id,
-    kind: isMerch ? 'merch_low' : 'concession_rush',
-    standId: target.id,
-    standName: target.name,
-    title: isMerch ? `Low Stock: ${target.name}` : `Queue Spike: ${target.name}`,
-    prompt: isMerch
-      ? 'Home jerseys and Rowdie caps are almost gone before the rush ends!'
-      : 'Long lines are stalling fan happiness right along the concourse.',
-    hint: 'Use Express Restock to stay profitable, or assign a free shift from your reserve bench.',
-    quickLabel: 'Express Drop ($2.4k)',
-    quickCost: 2400,
-    fullLabel: 'Full Blitz ($5.2k)',
-    fullCost: 5200,
-    secondsLeft: 25,
-  };
+  const pool = candidates.filter((c) => c.weight > 0 && !recentSet.has(c.kind));
+  const activePool = pool.length > 0 ? pool : candidates.filter((c) => c.weight > 0);
+  const totalWeight = activePool.reduce((sum, c) => sum + c.weight, 0);
+  let pick = Math.random() * totalWeight;
+  for (const c of activePool) {
+    pick -= c.weight;
+    if (pick <= 0) return c.build();
+  }
+  return activePool[0].build();
 }
 
 export const INITIAL_CHALLENGES: ChallengeItem[] = [
@@ -503,7 +637,7 @@ export const INITIAL_CHALLENGES: ChallengeItem[] = [
   {
     id: 'chal-resolve-3',
     title: 'Crisis Commander',
-    description: 'Resolve 3 live traffic, weather, no-show, or concourse bottlenecks.',
+    description: 'Resolve 3 live ballpark promos, weather shifts, or concourse rushes.',
     target: 3,
     progress: 0,
     completed: false,

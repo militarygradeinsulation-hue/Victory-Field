@@ -18,7 +18,31 @@ export type CameraPresetId =
 
 export type WeatherMode = 'clear' | 'partly' | 'overcast' | 'fog' | 'rain' | 'storm' | 'snow';
 
-export type CameraFollowStyle = 'broadcast' | 'chase' | 'skyline' | 'bottlenecks' | 'tour' | 'off';
+export type CameraFollowStyle =
+  | 'off'
+  | 'glance'
+  | 'homeruns'
+  | 'broadcast'
+  | 'chase'
+  | 'skyline'
+  | 'bottlenecks'
+  | 'tour';
+
+export type CameraSmoothness = 'snappy' | 'smooth' | 'cinematic';
+
+export interface CameraFollowPrefs {
+  style: CameraFollowStyle;
+  followInBatting: boolean;
+  returnAfterPlay: boolean;
+  smoothness: CameraSmoothness;
+}
+
+export const DEFAULT_CAMERA_FOLLOW_PREFS: CameraFollowPrefs = {
+  style: 'homeruns',
+  followInBatting: true,
+  returnAfterPlay: false,
+  smoothness: 'smooth',
+};
 
 export type VenueDrawerTab = 'concessions' | 'store' | 'cart' | null;
 

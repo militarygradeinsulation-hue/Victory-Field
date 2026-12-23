@@ -125,8 +125,8 @@ function insetWallPolygon(pts: [number, number][], insetFt: number): [number, nu
  */
 export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   const bounds = { minX: -275, maxX: 275, minZ: -455, maxZ: 95 };
-  const w = 1536;
-  const h = 1536;
+  const w = 2048;
+  const h = 2048;
   const spanX = bounds.maxX - bounds.minX;
   const spanZ = bounds.maxZ - bounds.minZ;
 
@@ -141,14 +141,15 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   canvas.height = h;
   const ctx = canvas.getContext('2d')!;
 
+  const mapSize = 1024;
   const rCanvas = document.createElement('canvas');
-  rCanvas.width = 768;
-  rCanvas.height = 768;
+  rCanvas.width = mapSize;
+  rCanvas.height = mapSize;
   const rCtx = rCanvas.getContext('2d')!;
 
   const bCanvas = document.createElement('canvas');
-  bCanvas.width = 768;
-  bCanvas.height = 768;
+  bCanvas.width = mapSize;
+  bCanvas.height = mapSize;
   const bCtx = bCanvas.getContext('2d')!;
 
   const rng = mulberry32(421996);
@@ -158,14 +159,14 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   ctx.fillRect(0, 0, w, h);
   for (let i = 0; i < 16000; i++) {
     ctx.fillStyle = rng() > 0.5 ? 'rgba(202,130,90,0.22)' : 'rgba(66,28,14,0.24)';
-    ctx.fillRect(rng() * w, rng() * h, 2.2, 2.2);
+    ctx.fillRect(rng() * w, rng() * h, 2.6, 2.6);
   }
 
-  // Matte eye-friendly base roughness (0.86–0.96 range; no harsh sun glare!)
-  rCtx.fillStyle = '#e0e0e0';
-  rCtx.fillRect(0, 0, 768, 768);
+  // Matte eye-friendly base roughness (0.82–0.92 range; natural turf sheen without harsh glare)
+  rCtx.fillStyle = '#dcdcdc';
+  rCtx.fillRect(0, 0, mapSize, mapSize);
   bCtx.fillStyle = '#808080';
-  bCtx.fillRect(0, 0, 768, 768);
+  bCtx.fillRect(0, 0, mapSize, mapSize);
 
   // Exact playing-field grass boundary: uniform 15 ft inset from VICTORY_FIELD_WALL,
   // smoothly continuing inside the foul-line side walls down toward the home plate backstop!
@@ -200,7 +201,7 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   tracePoly(fullGrassPoly);
   ctx.clip();
 
-  ctx.fillStyle = '#26632d';
+  ctx.fillStyle = '#419843';
   ctx.fillRect(0, 0, w, h);
 
   // Classic diagonal + cross-cut checkerboard stripes centered on home plate (zero flat patch!)
@@ -210,48 +211,48 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   const sw = scalePx(18);
   for (let i = -w * 1.6; i < w * 1.6; i += sw) {
     const idx = Math.floor((i + w * 2) / sw);
-    ctx.fillStyle = idx % 2 === 0 ? 'rgba(92, 168, 66, 0.30)' : 'rgba(16, 52, 20, 0.24)';
+    ctx.fillStyle = idx % 2 === 0 ? 'rgba(138, 214, 96, 0.34)' : 'rgba(38, 114, 44, 0.22)';
     ctx.fillRect(i, -h * 1.8, sw, h * 3.6);
   }
   ctx.rotate(-Math.PI / 2);
   for (let i = -w * 1.6; i < w * 1.6; i += sw) {
     const idx = Math.floor((i + w * 2) / sw);
-    ctx.fillStyle = idx % 2 === 0 ? 'rgba(98, 174, 72, 0.22)' : 'rgba(14, 46, 18, 0.18)';
+    ctx.fillStyle = idx % 2 === 0 ? 'rgba(146, 222, 104, 0.24)' : 'rgba(34, 104, 40, 0.18)';
     ctx.fillRect(i, -h * 1.8, sw, h * 3.6);
   }
   ctx.restore();
 
   // Micro Kentucky bluegrass blade texture variation
-  for (let i = 0; i < 22000; i++) {
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(128,196,86,0.12)' : 'rgba(12,38,16,0.14)';
-    ctx.fillRect(rng() * w, rng() * h, 1.6, 2.8);
+  for (let i = 0; i < 24000; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(155,224,108,0.14)' : 'rgba(30,92,34,0.12)';
+    ctx.fillRect(rng() * w, rng() * h, 2.0, 3.2);
   }
   ctx.restore();
 
   // Subtle matte roughness variation matching mowing bands (no mirror shine!)
   rCtx.save();
-  rCtx.translate(384, 384);
+  rCtx.translate(mapSize / 2, mapSize / 2);
   rCtx.rotate(Math.PI / 4);
-  const rs = (18 / spanX) * 768;
-  for (let i = -1024; i < 1024; i += rs) {
-    const idx = Math.floor((i + 1024) / rs);
-    rCtx.fillStyle = idx % 2 === 0 ? 'rgba(210,210,210,0.65)' : 'rgba(244,244,244,0.65)';
-    rCtx.fillRect(i, -1024, rs, 2048);
+  const rs = (18 / spanX) * mapSize;
+  for (let i = -mapSize * 1.5; i < mapSize * 1.5; i += rs) {
+    const idx = Math.floor((i + mapSize * 2) / rs);
+    rCtx.fillStyle = idx % 2 === 0 ? 'rgba(206,206,206,0.65)' : 'rgba(238,238,238,0.65)';
+    rCtx.fillRect(i, -mapSize * 1.5, rs, mapSize * 3);
   }
   rCtx.restore();
 
-  // Fine soil/turf micro-grain bump map
+  // Gentle turf micro-grain bump map (kept subtle so PBR normals don't darken grass)
   for (let i = 0; i < 24000; i++) {
-    const v = Math.round(92 + rng() * 72);
+    const v = Math.round(112 + rng() * 32);
     bCtx.fillStyle = `rgb(${v},${v},${v})`;
-    bCtx.fillRect(rng() * 768, rng() * 768, 2, 2);
+    bCtx.fillRect(rng() * mapSize, rng() * mapSize, 2, 2);
   }
 
   // Crisp mowed edge lip between grass and crushed brick warning track
   ctx.save();
   tracePoly(fullGrassPoly);
-  ctx.strokeStyle = 'rgba(18, 42, 16, 0.72)';
-  ctx.lineWidth = 4.5;
+  ctx.strokeStyle = 'rgba(28, 76, 30, 0.65)';
+  ctx.lineWidth = 5.0;
   ctx.stroke();
   ctx.restore();
 
@@ -328,10 +329,10 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
     else ctx.lineTo(sx, sy);
   });
   ctx.closePath();
-  ctx.fillStyle = '#296c30';
+  ctx.fillStyle = '#449d46';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(18,46,16,0.62)';
-  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = 'rgba(28, 76, 30, 0.58)';
+  ctx.lineWidth = 3.8;
   ctx.stroke();
 
   ctx.save();
@@ -339,7 +340,7 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   const inStripe = scalePx(9.5);
   for (let y = b2z - 4; y < hz + 4; y += inStripe) {
     const idx = Math.floor((y + 400) / inStripe);
-    ctx.fillStyle = idx % 2 === 0 ? 'rgba(104,186,76,0.32)' : 'rgba(16,52,20,0.22)';
+    ctx.fillStyle = idx % 2 === 0 ? 'rgba(146,220,104,0.34)' : 'rgba(36,110,40,0.20)';
     ctx.fillRect(b3x - 8, y, b1x - b3x + 16, inStripe);
   }
   ctx.restore();
@@ -477,12 +478,15 @@ export function createFieldTextures(maxAnisotropy: number): FieldTextureBundle {
   const colorMap = new THREE.CanvasTexture(canvas);
   colorMap.colorSpace = THREE.SRGBColorSpace;
   colorMap.anisotropy = maxAnisotropy;
+  colorMap.needsUpdate = true;
 
   const roughnessMap = new THREE.CanvasTexture(rCanvas);
   roughnessMap.anisotropy = maxAnisotropy;
+  roughnessMap.needsUpdate = true;
 
   const bumpMap = new THREE.CanvasTexture(bCanvas);
   bumpMap.anisotropy = maxAnisotropy;
+  bumpMap.needsUpdate = true;
 
   return { colorMap, roughnessMap, bumpMap, bounds };
 }

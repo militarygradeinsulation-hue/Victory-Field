@@ -44,9 +44,10 @@ export function buildField(maxAnisotropy: number): FieldBuildResult {
     map: fieldTex.colorMap,
     roughnessMap: fieldTex.roughnessMap,
     bumpMap: fieldTex.bumpMap,
-    bumpScale: 0.08,
-    roughness: 0.96,
+    bumpScale: 0.025,
+    roughness: 0.9,
     metalness: 0.0,
+    envMapIntensity: 0.85,
   });
   const fieldMesh = new THREE.Mesh(fieldGeo, fieldMat);
   fieldMesh.position.set(
@@ -378,9 +379,9 @@ export function buildField(maxAnisotropy: number): FieldBuildResult {
   group.add(tarpGroup);
 
   // Victory Field iconic Evergreen Batter's Eye Grove behind squared-off CF wall
-  const evergreenMat1 = new THREE.MeshStandardMaterial({ color: 0x163820, roughness: 0.94 });
-  const evergreenMat2 = new THREE.MeshStandardMaterial({ color: 0x1d4628, roughness: 0.92 });
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b3425, roughness: 0.95 });
+  const evergreenMat1 = new THREE.MeshStandardMaterial({ color: 0x225830, roughness: 0.9 });
+  const evergreenMat2 = new THREE.MeshStandardMaterial({ color: 0x2c6b3b, roughness: 0.88 });
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c402e, roughness: 0.94 });
   for (let i = -36; i <= 36; i += 6.0) {
     const tGroup = new THREE.Group();
     const jitter = ((Math.abs(i * 17) % 10) - 5) * 0.65;

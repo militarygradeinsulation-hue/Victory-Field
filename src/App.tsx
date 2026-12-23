@@ -61,21 +61,24 @@ import type {
   ChallengeItem,
   FranchiseState,
   LiveOpsCrisis,
+  LiveOpsCrisisKind,
   SavedAnalyticsView,
   ScenarioChoice,
   ScenarioExportPayload,
   ScoreHistoryEntry,
   StoryScenario,
 } from './types/franchise';
-import type {
-  CameraFollowStyle,
-  CameraPresetId,
-  CartItem,
-  GameSnapshot,
-  InteractiveHitEvent,
-  KidGameState,
-  VenueDrawerTab,
-  WeatherMode,
+import {
+  DEFAULT_CAMERA_FOLLOW_PREFS,
+  type CameraFollowPrefs,
+  type CameraFollowStyle,
+  type CameraPresetId,
+  type CartItem,
+  type GameSnapshot,
+  type InteractiveHitEvent,
+  type KidGameState,
+  type VenueDrawerTab,
+  type WeatherMode,
 } from './types/stadium';
 
 const STORAGE_KEY = 'victory-field-cart-v1';
@@ -85,6 +88,7 @@ const TRAIL_KEY = 'vf-decision-trail-v1';
 const ENTERTAINERS_KEY = 'vf-entertainers-v1';
 const LESSONS_KEY = 'vf-academy-lessons-v1';
 const LESSONS_DONE_KEY = 'vf-academy-done-v1';
+const CAM_PREFS_KEY = 'vf-cam-follow-prefs-v1';
 
 const INITIAL_GAME: GameSnapshot = {
   inning: 6,
@@ -179,7 +183,21 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [liveCrisis, setLiveCrisis] = useState<LiveOpsCrisis | null>(null);
   const [opsHeatmapVisible, setOpsHeatmapVisible] = useState<boolean>(false);
-  const [followStyle, setFollowStyle] = useState<CameraFollowStyle>('broadcast');
+  const [followPrefs, setFollowPrefs] = useState<CameraFollowPrefs>(() => {
+    try {
+      const raw = localStorage.getItem(CAM_PREFS_KEY);
+      return raw ? { ...DEFAULT_CAMERA_FOLLOW_PREFS, ...(JSON.parse(raw) as Partial<CameraFollowPrefs>) } : DEFAULT_CAMERA_FOLLOW_PREFS;
+    } catch {
+      return DEFAULT_CAMERA_FOLLOW_PREFS;
+    }
+  });
+  const followStyle: CameraFollowStyle = followPrefs.style;
+  const setFollowStyle = useCallback((style: CameraFollowStyle) => {
+    setFollowPrefs((prev) => ({ ...prev, style }));
+  }, []);
+  const handleUpdateFollowPrefs = useCallback((patch: Partial<CameraFollowPrefs>) => {
+    setFollowPrefs((prev) => ({ ...prev, ...patch }));
+  }, []);
   const [mapOpen, setMapOpen] = useState<boolean>(false);
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [studioOpen, setStudioOpen] = useState<boolean>(false);
@@ -201,7 +219,8 @@ export default function App() {
     stylePreset: 'Warm Broadcaster',
   });
   const commentatorRef = useRef<BallparkCommentator | null>(null);
-  const lastCrisisAtRef = useRef<number>(0);
+  const lastCrisisAtRef = useRef<number>(Date.now());
+  const recentCrisisKindsRef = useRef<LiveOpsCrisisKind[]>([]);
   const lastWeatherShiftRef = useRef<number>(Date.now());
   const hourRef = useRef<number>(hourOfDay);
   const activeLossRateRef = useRef<number>(0);
@@ -393,8 +412,13 @@ export default function App() {
   }, [ownerOpen]);
 
   useEffect(() => {
-    engineRef.current?.setFollowStyle(followStyle);
-  }, [followStyle]);
+    engineRef.current?.setFollowPrefs(followPrefs);
+    try {
+      localStorage.setItem(CAM_PREFS_KEY, JSON.stringify(followPrefs));
+    } catch {
+      // ignore
+    }
+  }, [followPrefs]);
 
   useEffect(() => {
     engineRef.current?.setReducedMotion(reducedMotion);
@@ -568,18 +592,20 @@ export default function App() {
         liveStands: res.stands,
       }));
       const now = Date.now();
-      if (!liveCrisis && now - lastCrisisAtRef.current > 26000) {
+      if (!liveCrisis && now - lastCrisisAtRef.current > 48000) {
         lastCrisisAtRef.current = now;
         const crisis = generateRandomBottleneck(
           franchiseRef.current,
           hourRef.current,
           weatherRef.current,
+          recentCrisisKindsRef.current,
         );
+        recentCrisisKindsRef.current = [...recentCrisisKindsRef.current, crisis.kind].slice(-6);
         setLiveCrisis(crisis);
         engineRef.current?.playWalkieAlert();
         if (crisis.kind === 'traffic' || crisis.kind === 'construction') {
           engineRef.current?.playTrafficHorn();
-          setTrafficOffset((v) => Math.min(0.45, v + 0.28));
+          setTrafficOffset((v) => Math.min(0.42, v + 0.24));
         } else if (crisis.kind === 'no_show' && crisis.standId) {
           setFranchise((prev) => ({
             ...prev,
@@ -751,7 +777,7 @@ export default function App() {
       engineRef.current = created;
       setWebglError(false);
       created.setAttendanceFill(franchise.fillPct / 100);
-      created.setFollowStyle(followStyle);
+      created.setFollowPrefs(followPrefs);
       created.setConcourseHealth(franchise.liveStands ?? [], opsHeatmapVisible);
     } catch {
       setWebglError(true);
@@ -1040,10 +1066,13 @@ export default function App() {
   const handleResolveCrisis = (mode: 'quick' | 'full') => {
     if (!liveCrisis) return;
     const cost = mode === 'full' ? liveCrisis.fullCost : liveCrisis.quickCost;
+    const reward = (mode === 'full' ? liveCrisis.cashRewardFull : liveCrisis.cashRewardQuick) ?? 0;
+    const netCashDelta = reward - cost;
+    const buzzBoost = (mode === 'full' ? liveCrisis.buzzDeltaFull : liveCrisis.buzzDeltaQuick) ?? (mode === 'full' ? 3 : 2);
     const invBoost = mode === 'full' ? 68 : 38;
     const qDrop = mode === 'full' ? 4.2 : 2.2;
     const prev = franchiseRef.current;
-    if (prev.cash < cost) return;
+    if (cost > 0 && prev.cash < cost) return;
 
     const nextStands = (prev.liveStands ?? []).map((s) =>
       s.id === liveCrisis.standId
@@ -1056,11 +1085,11 @@ export default function App() {
     );
     const updated: FranchiseState = {
       ...prev,
-      cash: prev.cash - cost,
-      buzz: Math.min(100, prev.buzz + (mode === 'full' ? 3 : 2)),
+      cash: Math.max(0, prev.cash + netCashDelta),
+      buzz: Math.min(100, prev.buzz + buzzBoost),
       mascotEnergy: Math.min(100, (prev.mascotEnergy ?? 70) + 6),
       liveStands: nextStands,
-      news: [`Resolved ${liveCrisis.title} (${mode === 'full' ? 'Full Blitz' : 'Quick'}).`, ...prev.news].slice(0, 6),
+      news: [`Resolved ${liveCrisis.title} (${mode === 'full' ? liveCrisis.fullLabel : liveCrisis.quickLabel}).`, ...prev.news].slice(0, 6),
     };
     if (liveCrisis.trafficDelta) {
       setTrafficOffset((v) => Math.max(-0.25, v + (liveCrisis.trafficDelta ?? 0)));
@@ -1068,41 +1097,50 @@ export default function App() {
     if (liveCrisis.kind === 'weather') {
       bumpChallenge('chal-weather-ops', 1);
     }
+    if (liveCrisis.kind === 'entertainment') {
+      engineRef.current?.playOrganCharge();
+      engineRef.current?.triggerWave();
+    }
     bumpChallenge('chal-resolve-3', 1);
     franchiseRef.current = updated;
     setFranchise(updated);
     const resolvedTitle = liveCrisis.title;
     const altCost = mode === 'full' ? liveCrisis.quickCost : liveCrisis.fullCost;
+    const altReward = (mode === 'full' ? liveCrisis.cashRewardQuick : liveCrisis.cashRewardFull) ?? 0;
+    const altNet = altReward - altCost;
     appendDecisionTrail({
       day: prev.day,
       category: 'crisis',
       title: `Resolved: ${resolvedTitle}`,
-      chosenLabel: mode === 'full' ? `Full Blitz (-${formatMoney(cost)})` : `Quick Fix (-${formatMoney(cost)})`,
+      chosenLabel: mode === 'full' ? liveCrisis.fullLabel : liveCrisis.quickLabel,
       happened:
-        mode === 'full'
-          ? 'Restored stock heavily (+68%), cut queues sharply (-4.2 min), and boosted buzz +3.'
-          : 'Stabilized inventory (+38%), trimmed queues (-2.2 min), and protected fan buzz (+2) at lower cost.',
-      alternativeLabel:
-        mode === 'full'
-          ? `Quick Fix (-${formatMoney(altCost)})`
-          : `Full Blitz (-${formatMoney(altCost)})`,
+        netCashDelta >= 0
+          ? `Closed ${resolvedTitle} for +${formatMoney(netCashDelta)} net cash and +${buzzBoost} fan buzz.`
+          : mode === 'full'
+            ? `Restored stock heavily (+68%), cut queues sharply (-4.2 min), and boosted buzz +${buzzBoost}.`
+            : `Stabilized operations, trimmed queues (-2.2 min), and protected fan buzz (+${buzzBoost}) at lower cost.`,
+      alternativeLabel: mode === 'full' ? liveCrisis.quickLabel : liveCrisis.fullLabel,
       wouldHaveHappened:
-        mode === 'full'
-          ? `Would have saved ${formatMoney(Math.max(0, cost - altCost))} cash upfront, though lines would refill slower.`
-          : `Would have spent ${formatMoney(Math.max(0, altCost - cost))} more to maximize stand capacity and add extra buzz.`,
+        altNet >= 0
+          ? `Would have netted ${formatMoney(altNet)} on the alternate package.`
+          : `Would have cost ${formatMoney(Math.abs(altNet))} on the alternate option.`,
       businessLesson:
-        'Operational triage matches fix size to demand — overspending hurts cash reserve, while under-fixing prolongs line friction.',
-      cashDelta: -cost,
-      buzzDelta: mode === 'full' ? 3 : 2,
+        'Live ballpark operations balance immediate revenue opportunities, queue speed, and fan energy without over-spending.',
+      cashDelta: netCashDelta,
+      buzzDelta: buzzBoost,
       boardDelta: mode === 'full' ? 3 : 2,
     });
     setLiveCrisis(null);
     engineRef.current?.playPurchaseChime();
     commentatorRef.current?.speak(
-      `Nice move resolving ${resolvedTitle}. Next tip: check your ticket price and reserve shifts.`,
+      `Nice move handling ${resolvedTitle}.`,
       'hint',
     );
-    showToast(`Handled ${resolvedTitle} — fans kept happy!`);
+    showToast(
+      netCashDelta > 0
+        ? `${resolvedTitle}: +${formatMoney(netCashDelta)} net!`
+        : `Handled ${resolvedTitle} — ballpark flowing smoothly!`,
+    );
   };
 
   const handleCrisisAssignShift = () => {
@@ -1244,6 +1282,7 @@ export default function App() {
         boardDelta: mandate.repDelta,
       });
     }
+    lastCrisisAtRef.current = Date.now();
     engineRef.current?.setAttendanceFill(next.fillPct / 100);
     engineRef.current?.triggerEventCelebration(mandate.effect);
     if (mandate.effect === 'fireworks') setHourOfDay(21.2);
@@ -1251,6 +1290,7 @@ export default function App() {
   };
 
   const handleSkipIntro = () => {
+    lastCrisisAtRef.current = Date.now();
     const prev = franchiseRef.current;
     if (!prev.introSeen) {
       const next = { ...prev, introSeen: true };
@@ -1748,17 +1788,25 @@ export default function App() {
           weatherLabel={WEATHER_META[weather].label}
           sessionLostCash={sessionLostCash}
           followStyle={followStyle}
+          followPrefs={followPrefs}
           boardScore={boardReport.score}
           onChangeFollowStyle={(style) => {
             setFollowStyle(style);
             showToast(
-              style === 'bottlenecks'
-                ? 'Camera now auto-following bottlenecks!'
-                : style === 'tour'
-                  ? 'Director Cam: following hits & live bottlenecks!'
-                  : 'Camera now following the game!',
+              style === 'off'
+                ? 'Free camera: manual control only!'
+                : style === 'glance'
+                  ? 'Glance camera: turns toward hits without moving position!'
+                  : style === 'homeruns'
+                    ? 'Camera now only follows Home Runs!'
+                    : style === 'bottlenecks'
+                      ? 'Camera now auto-following bottlenecks!'
+                      : style === 'tour'
+                        ? 'Director Cam: following hits & live bottlenecks!'
+                        : 'Camera now following the game!',
             );
           }}
+          onChangeFollowPrefs={handleUpdateFollowPrefs}
           onCycleNextIssue={handleCycleNextIssue}
           onInspectIssue={handleInspectIssue}
           onOpenOffice={() => {
@@ -1860,16 +1908,19 @@ export default function App() {
           void engineRef.current?.setAudioEnabled(true);
         }}
         onPlay={() => {
+          lastCrisisAtRef.current = Date.now();
           setSplashOpen(false);
           if (!franchiseRef.current.introSeen) {
             setIntroOpen(true);
           }
         }}
         onOpenStory={() => {
+          lastCrisisAtRef.current = Date.now();
           setSplashOpen(false);
           setIntroOpen(true);
         }}
         onSkip={() => {
+          lastCrisisAtRef.current = Date.now();
           setSplashOpen(false);
           if (!franchiseRef.current.introSeen) {
             handleSkipIntro();
@@ -2098,10 +2149,12 @@ export default function App() {
             showToast(next === 'sharp' ? 'Sharp quality enabled' : 'Fast quality enabled');
           }}
           followStyle={followStyle}
+          followPrefs={followPrefs}
           onChangeFollowStyle={(style) => {
             setFollowStyle(style);
             showToast(`Follow camera: ${style.toUpperCase()}`);
           }}
+          onChangeFollowPrefs={handleUpdateFollowPrefs}
           onTriggerReplay={() => engineRef.current?.triggerInstantReplay()}
           musicOn={musicOn}
           onToggleMusic={() => {

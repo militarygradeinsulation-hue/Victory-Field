@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createBrickTexture, createMenuBoardTexture, createSignTexture } from '../textures';
-import { buildRealisticPerson } from './people';
+import { buildRealisticPerson, type ArticulatedLimbRefs } from './people';
 
 export interface StandIndicator {
   name: string;
@@ -10,11 +10,35 @@ export interface StandIndicator {
   queueFans: THREE.Group[];
 }
 
+export interface ConcourseWalker {
+  root: THREE.Group;
+  limbs: ArticulatedLimbRefs;
+  waypoints: [number, number, number][];
+  segment: number;
+  t: number;
+  speed: number;
+  lateralOffset: number;
+  pauseTimer: number;
+  phase: number;
+  hasPartner: boolean;
+  partnerSide: number;
+}
+
+export interface BrowsingShopper {
+  root: THREE.Group;
+  limbs: ArticulatedLimbRefs;
+  baseYaw: number;
+  phase: number;
+}
+
 export interface VenueBuildResult {
   group: THREE.Group;
   interactiveTargets: { mesh: THREE.Object3D; type: 'concessions' | 'store'; name: string }[];
   emissiveMats: THREE.MeshStandardMaterial[];
   standIndicators: StandIndicator[];
+  walkers: ConcourseWalker[];
+  shoppers: BrowsingShopper[];
+  workers: THREE.Group[];
 }
 
 /**
@@ -26,6 +50,9 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
   const interactiveTargets: { mesh: THREE.Object3D; type: 'concessions' | 'store'; name: string }[] = [];
   const emissiveMats: THREE.MeshStandardMaterial[] = [];
   const standIndicators: StandIndicator[] = [];
+  const walkers: ConcourseWalker[] = [];
+  const shoppers: BrowsingShopper[] = [];
+  const workers: THREE.Group[] = [];
 
   const barBgMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
   const diamondGeo = new THREE.OctahedronGeometry(2.4, 0);
@@ -58,10 +85,12 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
       const fg = buildRealisticPerson({
         seed: q * 17 + name.length * 13 + row * 7,
         role: 'patron',
+        preserveLimbs: true,
       });
       fg.position.set(snakeX, 0, qz);
       fg.rotation.y = Math.PI + ((q % 3) - 1) * 0.22;
       fg.userData.baseRotZ = ((q % 2) * 2 - 1) * 0.015;
+      fg.userData.baseYaw = fg.rotation.y;
       fg.visible = q < 3; // start with a few fans at each stand
       parent.add(fg);
       queueFans.push(fg);
@@ -195,14 +224,18 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     g.add(menuBoard);
 
     // Friendly concession workers behind counter
-    const worker = buildRealisticPerson({ seed: name.length * 31 + 7, role: 'worker' });
+    const worker = buildRealisticPerson({ seed: name.length * 31 + 7, role: 'worker', preserveLimbs: true });
     worker.position.set(-2.5, 0, -0.4);
     worker.rotation.y = 0.1;
+    worker.userData.workerSeed = name.length * 31 + 7;
     g.add(worker);
-    const worker2 = buildRealisticPerson({ seed: name.length * 47 + 19, role: 'worker' });
+    workers.push(worker);
+    const worker2 = buildRealisticPerson({ seed: name.length * 47 + 19, role: 'worker', preserveLimbs: true });
     worker2.position.set(4.2, 0, -0.6);
     worker2.rotation.y = -0.18;
+    worker2.userData.workerSeed = name.length * 47 + 19;
     g.add(worker2);
+    workers.push(worker2);
 
     // Click hitbox
     const hit = new THREE.Mesh(new THREE.BoxGeometry(26, 16, 14), new THREE.MeshBasicMaterial({ visible: false }));
@@ -333,10 +366,37 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
     });
 
     // Team store associate greeting shoppers beside the outdoor cap table
-    const associate = buildRealisticPerson({ seed: name.length * 53 + 11, role: 'worker' });
+    const associate = buildRealisticPerson({ seed: name.length * 53 + 11, role: 'worker', preserveLimbs: true });
     associate.position.set(6.4, 0, 6.6);
     associate.rotation.y = -0.28;
+    associate.userData.workerSeed = name.length * 53 + 11;
     sg.add(associate);
+    workers.push(associate);
+
+    // Patrons browsing jerseys and souvenir caps outside the Team Store
+    const shopperOffsets: [number, number, number][] = [
+      [-4.2, 8.6, Math.PI - 0.18],
+      [3.4, 8.7, Math.PI + 0.22],
+    ];
+    shopperOffsets.forEach(([sx, sz, sYaw], idx) => {
+      const sh = buildRealisticPerson({
+        seed: name.length * 71 + idx * 29 + 5,
+        role: 'patron',
+        preserveLimbs: true,
+      });
+      sh.position.set(sx, 0, sz);
+      sh.rotation.y = sYaw;
+      sg.add(sh);
+      const limbs = sh.userData.limbs as ArticulatedLimbRefs | undefined;
+      if (limbs) {
+        shoppers.push({
+          root: sh,
+          limbs,
+          baseYaw: sYaw,
+          phase: name.length * 0.7 + idx * 2.1,
+        });
+      }
+    });
 
     // Glowing Storefront Overhead Sign
     const stTex = createSignTexture(
@@ -373,5 +433,94 @@ export function buildConcourseVenues(maxAnisotropy: number): VenueBuildResult {
   buildTeamStore('Hot Corner Gift Shop', new THREE.Vector3(-148, -6.7, 216), -0.416);
   buildTeamStore('Authentic OT Team Store', new THREE.Vector3(148, -6.56, 176), 0.464);
 
-  return { group, interactiveTargets, emissiveMats, standIndicators };
+  // 3. LIFELIKE CONCOURSE & PLAZA WALKERS (pairs chatting, families, fans carrying food/merch)
+  const walkerLoops: [number, number, number][][] = [
+    // Loop 1: 3rd base concourse & Indy Burger Kitchen promenade
+    [
+      [-145, -6.6, 232],
+      [-255, -5.8, 130],
+      [-298, -5.25, 58],
+      [-298, -6.5, -72],
+      [-240, -6.2, 105],
+    ],
+    // Loop 2: 1st base concourse & front gate plaza
+    [
+      [135, -6.56, 198],
+      [176, -6.56, 168],
+      [65, -6.4, 245],
+      [-70, -6.5, 245],
+    ],
+    // Loop 3: Left-field Sun King Landing patio
+    [
+      [-312, -6.56, -98],
+      [-290, -6.5, -240],
+      [-240, -6.5, -360],
+      [-298, -6.56, -155],
+    ],
+    // Loop 4: Center-field Knot Hole plaza
+    [
+      [-108, -6.56, -582],
+      [-40, -6.56, -565],
+      [-150, -6.56, -520],
+    ],
+  ];
+
+  const spawnWalker = (
+    loop: [number, number, number][],
+    seg: number,
+    t: number,
+    seed: number,
+    lateralOffset: number,
+    speed: number,
+    hasPartner: boolean,
+    partnerSide: number,
+  ) => {
+    const fg = buildRealisticPerson({ seed, role: 'patron', preserveLimbs: true });
+    const limbs = fg.userData.limbs as ArticulatedLimbRefs | undefined;
+    if (!limbs) return;
+    const p0 = loop[seg];
+    const p1 = loop[(seg + 1) % loop.length];
+    const dx = p1[0] - p0[0];
+    const dz = p1[2] - p0[2];
+    const len = Math.max(1, Math.hypot(dx, dz));
+    const nx = -dz / len;
+    const nz = dx / len;
+    fg.position.set(
+      p0[0] + dx * t + nx * lateralOffset,
+      p0[1] + (p1[1] - p0[1]) * t,
+      p0[2] + dz * t + nz * lateralOffset,
+    );
+    fg.rotation.y = Math.atan2(dx, dz);
+    group.add(fg);
+    walkers.push({
+      root: fg,
+      limbs,
+      waypoints: loop,
+      segment: seg,
+      t,
+      speed,
+      lateralOffset,
+      pauseTimer: 0,
+      phase: ((seed * 17) % 628) / 100,
+      hasPartner,
+      partnerSide,
+    });
+  };
+
+  let walkerSeed = 310;
+  walkerLoops.forEach((loop, loopIdx) => {
+    const pairCount = loopIdx < 2 ? 3 : 2;
+    for (let p = 0; p < pairCount; p++) {
+      const seg = p % loop.length;
+      const t = (0.15 + p * 0.28) % 1;
+      const spd = 6.8 + (p % 3) * 0.9;
+      // Chatting pair walking side-by-side
+      spawnWalker(loop, seg, t, walkerSeed++, -1.35, spd, true, 1);
+      spawnWalker(loop, seg, t, walkerSeed++, 1.35, spd, true, -1);
+      // Plus 1 solo fan walking in the opposite/offset rhythm
+      spawnWalker(loop, (seg + 1) % loop.length, (t + 0.42) % 1, walkerSeed++, (p % 2 === 0 ? 2.6 : -2.6), spd + 1.2, false, 0);
+    }
+  });
+
+  return { group, interactiveTargets, emissiveMats, standIndicators, walkers, shoppers, workers };
 }

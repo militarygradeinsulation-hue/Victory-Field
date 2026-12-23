@@ -159,9 +159,9 @@ export function buildTrueScalePark(
     plaza: [std({ color: 0xd2cec5, map: concreteTex, roughness: 0.92 }), 60],
     concrete: [std({ color: 0xbcbab3, map: concreteTex, roughness: 0.9 }), 40],
     asphalt: [std({ color: 0x45484d, roughness: 0.95 }), 0],
-    turf: [std({ color: 0x5f9e46, roughness: 0.97 }), 0],
+    turf: [std({ color: 0x56a342, roughness: 0.92, side: THREE.DoubleSide }), 0],
     plinth: [std({ color: 0x9fa39a, map: concreteTex, roughness: 0.9 }), 30],
-    foliage: [std({ color: 0x2b5a2c, roughness: 0.95, flatShading: true }), 0],
+    foliage: [std({ color: 0x367437, roughness: 0.92, flatShading: true, side: THREE.DoubleSide }), 0],
     seats: [std({ color: 0x2f6b3a, roughness: 0.62, metalness: 0.08 }), 0],
     riser: [std({ color: 0xa9aaa5, map: concreteTex, roughness: 0.9 }), 20],
     aisle: [std({ color: 0xa9aaa5, roughness: 0.9 }), 0],
@@ -240,10 +240,15 @@ export function buildTrueScalePark(
             uv[i * 2] = (pos.getX(i) - fieldBounds.minX) / spanX;
             uv[i * 2 + 1] = (fieldBounds.maxZ - pos.getZ(i)) / spanZ;
           }
-          geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+          const uvAttr = new THREE.BufferAttribute(uv, 2);
+          uvAttr.needsUpdate = true;
+          geo.setAttribute('uv', uvAttr);
+          geo.computeBoundingBox();
+          geo.computeBoundingSphere();
           fieldSurface.geometry.dispose();
           fieldSurface.geometry = geo;
           fieldSurface.position.set(0, 0.04, 0);
+          (fieldSurface.material as THREE.Material).needsUpdate = true;
           mesh.visible = false;
           return;
         }

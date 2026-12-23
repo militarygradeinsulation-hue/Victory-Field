@@ -381,7 +381,7 @@ export function VictoryField2DBallpark({
     };
 
     const drawFrame = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      const dt = Math.max(0, Math.min(0.05, (now - lastTime) / 1000));
       lastTime = now;
       const t = now / 1000;
       const s = stateRef.current;

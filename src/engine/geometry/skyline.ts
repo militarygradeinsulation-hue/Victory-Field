@@ -9,16 +9,29 @@ import {
   createSkyscraperFacade,
   createWaterNormalMap,
 } from '../textures';
-import { buildInstancedParkedCars, buildRealisticCar, type VehicleStyle } from './vehicles';
+import {
+  buildInstancedParkedCars,
+  buildRealisticCar,
+  getSharedHeadlightBeamMaterial,
+  VEHICLE_HALF_LEN,
+  type VehicleStyle,
+} from './vehicles';
+import {
+  CityTrafficSimulator,
+  createTrafficSignalRig,
+  type ParkingLotCar,
+  type StreetCar,
+  type TrafficSignalRig,
+} from '../trafficSim';
 
 export interface SkylineBuildResult {
   group: THREE.Group;
   windowMaterials: THREE.MeshStandardMaterial[];
   beaconMaterials: THREE.MeshBasicMaterial[];
   waterNormalMap: THREE.CanvasTexture;
-  cars: { mesh: THREE.Group; axis: 'x' | 'z'; pos: number; speed: number; min: number; max: number }[];
-  parkingCars: { mesh: THREE.Group; baseX: number; baseZ: number; phase: number; speed: number }[];
+  trafficSim: CityTrafficSimulator;
   taillightMat: THREE.MeshBasicMaterial;
+  headlightBeamMat: THREE.MeshBasicMaterial;
   constructionZone: THREE.Group;
 }
 
@@ -27,7 +40,7 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   group.name = 'Indianapolis_Skyline';
   const windowMaterials: THREE.MeshStandardMaterial[] = [];
   const beaconMaterials: THREE.MeshBasicMaterial[] = [];
-  const cars: SkylineBuildResult['cars'] = [];
+  const streetCars: StreetCar[] = [];
 
   // Procedural urban Midwest aerial ground plane (city blocks, lawns, alleys — seamless to horizon fog)
   const groundTex = createGroundUrbanTexture(maxAnisotropy, 16);
@@ -38,12 +51,12 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   ground.receiveShadow = true;
   group.add(ground);
 
-  // --- VICTORY FIELD SURFACE PARKING LOTS (Stay aligned to ballpark bowl outside rotated city grid!) ---
+  // --- VICTORY FIELD SURFACE PARKING LOTS (Positioned cleanly outside CAD stadium footprint!) ---
   const parkLotTex = createParkingLotTexture();
   const parkLotMat = new THREE.MeshStandardMaterial({ map: parkLotTex, roughness: 0.92 });
   const lotConfigs: [number, number, number, number][] = [
     [-230, 178, 152, 118], // SW surface lot
-    [224, 178, 126, 118], // SE accessible/VIP lot
+    [305, 255, 134, 114],  // SE accessible/VIP lot (outside TRUE_SCALE_PLATES)
   ];
   const parkedCoords: [number, number][] = [];
   lotConfigs.forEach(([lx, lz, lw, ld]) => {
@@ -60,34 +73,43 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
       }
     }
   });
-  // Shared vehicle lighting materials (taillightMat is pulsed dynamically in engine when traffic backs up)
+  // Shared vehicle lighting materials (taillightBrakeMat triggers per-car when braking!)
   const headlightMat = new THREE.MeshBasicMaterial({ color: 0xfef9c3 });
-  const taillightMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
-  const parkedTaillightMat = new THREE.MeshBasicMaterial({ color: 0x6b1414 });
+  const headlightNightMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const taillightIdleMat = new THREE.MeshBasicMaterial({ color: 0x7f1d1d });
+  const taillightBrakeMat = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
+  const parkedTaillightMat = new THREE.MeshBasicMaterial({ color: 0x5c1111 });
   const parkedHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xdbe3ec });
-  const vehicleStyles: VehicleStyle[] = ['sedan', 'suv', 'pickup', 'van'];
+  const headlightBeamMat = getSharedHeadlightBeamMaterial();
+  const vehicleStyles: VehicleStyle[] = ['sedan', 'coupe', 'suv', 'pickup', 'van'];
 
-  // Realistic multi-part instanced parked cars (sedans, SUVs, pickups, vans with glass, trim, tires, rims & shadows)
+  // Realistic multi-part instanced parked cars
   const parkedCarsGroup = buildInstancedParkedCars(parkedCoords, parkedHeadlightMat, parkedTaillightMat);
   group.add(parkedCarsGroup);
 
   const cTmp = new THREE.Color();
   const dummy = new THREE.Object3D();
 
-  // --- LIVE CIRCLING / QUEUING PARKING LOT CARS (visible arrival bottlenecks!) ---
-  const parkingCars: SkylineBuildResult['parkingCars'] = [];
+  // --- LIVE CIRCLING / QUEUING PARKING LOT CARS (evenly spaced with smooth headway) ---
+  const parkingCars: ParkingLotCar[] = [];
   lotConfigs.forEach(([lx, lz], lotIdx) => {
-    for (let k = 0; k < 5; k++) {
-      const style = vehicleStyles[(k + lotIdx) % vehicleStyles.length];
-      const pc = buildRealisticCar(style, k + lotIdx * 3, headlightMat, taillightMat);
-      pc.position.set(lx - 45 + k * 22, 0.14, lz);
+    const nLot = 5;
+    for (let k = 0; k < nLot; k++) {
+      const style = vehicleStyles[(k + lotIdx * 2) % vehicleStyles.length];
+      const pc = buildRealisticCar(style, k + lotIdx * 3, headlightMat, taillightIdleMat);
+      const phase = (k / nLot) * Math.PI * 2 + lotIdx * 0.6;
+      pc.position.set(lx + Math.cos(phase) * 46, 0.14, lz + Math.sin(phase) * 28);
       group.add(pc);
+      const desiredSpeed = 0.27 + (k % 3) * 0.04;
       parkingCars.push({
         mesh: pc,
+        lotIndex: lotIdx,
         baseX: lx,
         baseZ: lz,
-        phase: k * 1.25 + lotIdx * 2.1,
-        speed: 0.28 + (k % 3) * 0.08,
+        phase,
+        speed: desiredSpeed,
+        desiredSpeed,
+        braking: false,
       });
     }
   });
@@ -314,42 +336,109 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   bulbsIM.computeBoundingSphere();
   cityGrid.add(polesIM, bulbsIM);
 
-  // --- MOVING MULTI-LANE CITY TRAFFIC (Strictly aligned to true Indy street grid!) ---
-  for (let i = 0; i < 38; i++) {
-    const styleRoll = (i * 7 + 3) % 10;
-    const style: VehicleStyle = styleRoll < 5 ? 'sedan' : styleRoll < 8 ? 'suv' : styleRoll < 9 ? 'pickup' : 'van';
-    const cg = buildRealisticCar(style, i, headlightMat, taillightMat);
+  // --- SIGNALIZED DOWNTOWN INTERSECTIONS ---
+  const signalMaterials = {
+    redOn: new THREE.MeshBasicMaterial({ color: 0xff2b2b }),
+    redOff: new THREE.MeshBasicMaterial({ color: 0x3a1010 }),
+    yellowOn: new THREE.MeshBasicMaterial({ color: 0xffc824 }),
+    yellowOff: new THREE.MeshBasicMaterial({ color: 0x3b2c0a }),
+    greenOn: new THREE.MeshBasicMaterial({ color: 0x22e565 }),
+    greenOff: new THREE.MeshBasicMaterial({ color: 0x0b361a }),
+  };
+  const housingMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.6 });
+  const signalRigs: TrafficSignalRig[] = [];
+  [
+    [X_WEST_ST, Z_WASHINGTON_ST, 0],
+    [X_WEST_ST, Z_MARYLAND_ST, 0],
+    [X_WEST_ST, Z_SOUTH_ST, 0],
+    [X_CAPITOL_AVE, Z_WASHINGTON_ST, 4.5],
+    [X_CAPITOL_AVE, Z_MARYLAND_ST, 4.5],
+    [X_CAPITOL_AVE, Z_SOUTH_ST, 4.5],
+  ].forEach(([ix, iz, offset]) => {
+    const { group: sg, rig } = createTrafficSignalRig(ix, iz, offset, steelGreenMat, housingMat, signalMaterials);
+    cityGrid.add(sg);
+    signalRigs.push(rig);
+  });
 
-    const lane = i % 5;
-    const dir = i % 2 === 0 ? 1 : -1;
-    if (lane === 0) {
-      const startX = -480 + ((i * 185) % 2400);
-      cg.position.set(startX, 0.12, Z_WASHINGTON_ST + (dir > 0 ? -15 : 15));
-      cg.rotation.y = dir > 0 ? 0 : Math.PI;
-      cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (34 + (i % 4) * 5), min: -920, max: 2560 });
-    } else if (lane === 1) {
-      const startX = 240 + ((i * 155) % 1800);
-      cg.position.set(startX, 0.12, Z_MARYLAND_ST + (dir > 0 ? -13 : 13));
-      cg.rotation.y = dir > 0 ? 0 : Math.PI;
-      cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (28 + (i % 5) * 4), min: 100, max: 2450 });
-    } else if (lane === 2) {
-      const startZ = -1320 + ((i * 175) % 2400);
-      cg.position.set(X_WEST_ST + (dir > 0 ? -15 : 15), 0.12, startZ);
-      cg.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
-      cars.push({ mesh: cg, axis: 'z', pos: startZ, speed: dir * (32 + (i % 4) * 6), min: -1800, max: 1480 });
-    } else if (lane === 3) {
-      const startX = 240 + ((i * 140) % 1800);
-      cg.position.set(startX, 0.12, Z_SOUTH_ST + (dir > 0 ? -12 : 12));
-      cg.rotation.y = dir > 0 ? 0 : Math.PI;
-      cars.push({ mesh: cg, axis: 'x', pos: startX, speed: dir * (26 + (i % 4) * 5), min: -40, max: 2380 });
-    } else {
-      const startZ = -1400 + ((i * 190) % 2450);
-      cg.position.set(X_CAPITOL_AVE + (dir > 0 ? -13 : 13), 0.12, startZ);
-      cg.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
-      cars.push({ mesh: cg, axis: 'z', pos: startZ, speed: dir * (30 + (i % 4) * 5), min: -1850, max: 1450 });
+  // --- MOVING MULTI-LANE CITY TRAFFIC (10 isolated directional lanes with natural spacing!) ---
+  const laneSpecs: {
+    laneId: string;
+    axis: 'x' | 'z';
+    dir: 1 | -1;
+    fixedCoord: number;
+    min: number;
+    max: number;
+    count: number;
+    baseSpeed: number;
+  }[] = [
+    { laneId: 'wash_eb', axis: 'x', dir: 1, fixedCoord: Z_WASHINGTON_ST - 15, min: -920, max: 2560, count: 6, baseSpeed: 40 },
+    { laneId: 'wash_wb', axis: 'x', dir: -1, fixedCoord: Z_WASHINGTON_ST + 15, min: -920, max: 2560, count: 6, baseSpeed: 38 },
+    { laneId: 'mary_eb', axis: 'x', dir: 1, fixedCoord: Z_MARYLAND_ST - 13, min: 100, max: 2450, count: 4, baseSpeed: 32 },
+    { laneId: 'mary_wb', axis: 'x', dir: -1, fixedCoord: Z_MARYLAND_ST + 13, min: 100, max: 2450, count: 5, baseSpeed: 31 },
+    { laneId: 'south_eb', axis: 'x', dir: 1, fixedCoord: Z_SOUTH_ST - 12, min: -40, max: 2380, count: 4, baseSpeed: 33 },
+    { laneId: 'south_wb', axis: 'x', dir: -1, fixedCoord: Z_SOUTH_ST + 12, min: -40, max: 2380, count: 4, baseSpeed: 32 },
+    { laneId: 'west_sb', axis: 'z', dir: 1, fixedCoord: X_WEST_ST - 15, min: -1800, max: 1480, count: 5, baseSpeed: 36 },
+    { laneId: 'west_nb', axis: 'z', dir: -1, fixedCoord: X_WEST_ST + 15, min: -1800, max: 1480, count: 5, baseSpeed: 35 },
+    { laneId: 'cap_sb', axis: 'z', dir: 1, fixedCoord: X_CAPITOL_AVE - 13, min: -1850, max: 1450, count: 4, baseSpeed: 35 },
+    { laneId: 'cap_nb', axis: 'z', dir: -1, fixedCoord: X_CAPITOL_AVE + 13, min: -1850, max: 1450, count: 4, baseSpeed: 34 },
+  ];
+
+  let carGlobalIdx = 0;
+  laneSpecs.forEach((spec) => {
+    const span = spec.max - spec.min;
+    const spacing = span / spec.count;
+    for (let k = 0; k < spec.count; k++) {
+      const idx = carGlobalIdx++;
+      const roll = (idx * 7 + 3) % 14;
+      const style: VehicleStyle =
+        roll === 0
+          ? 'shuttle'
+          : roll < 5
+            ? 'sedan'
+            : roll < 8
+              ? 'coupe'
+              : roll < 11
+                ? 'suv'
+                : roll < 13
+                  ? 'pickup'
+                  : 'van';
+      const cg = buildRealisticCar(style, idx, headlightMat, taillightIdleMat);
+      const jitter = ((idx * 31) % 45) - 22;
+      const pos = spec.min + (k + 0.5) * spacing + jitter;
+      if (spec.axis === 'x') {
+        cg.position.set(pos, 0.12, spec.fixedCoord);
+        cg.rotation.y = spec.dir > 0 ? 0 : Math.PI;
+      } else {
+        cg.position.set(spec.fixedCoord, 0.12, pos);
+        cg.rotation.y = spec.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
+      }
+      cityGrid.add(cg);
+      const desiredSpeed = spec.baseSpeed + ((idx % 4) - 1.5) * 2.5;
+      streetCars.push({
+        mesh: cg,
+        laneId: spec.laneId,
+        axis: spec.axis,
+        dir: spec.dir,
+        pos,
+        fixedCoord: spec.fixedCoord,
+        min: spec.min,
+        max: spec.max,
+        speed: desiredSpeed * 0.85,
+        desiredSpeed,
+        halfLen: VEHICLE_HALF_LEN[style],
+        style,
+        braking: false,
+      });
     }
-    cityGrid.add(cg);
-  }
+  });
+
+  const trafficSim = new CityTrafficSimulator(streetCars, parkingCars, signalRigs, {
+    taillightIdleMat,
+    taillightBrakeMat,
+    headlightDayMat: headlightMat,
+    headlightNightMat,
+    signalMaterials,
+  });
 
   // --- VISIBLE 3D CONSTRUCTION WORK ZONE (W. Maryland St & West St gate bottleneck) ---
   const constructionZone = new THREE.Group();
@@ -1002,5 +1091,14 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   canopies.computeBoundingSphere();
   cityGrid.add(trunks, canopies);
 
-  return { group, windowMaterials, beaconMaterials, waterNormalMap, cars, parkingCars, taillightMat, constructionZone };
+  return {
+    group,
+    windowMaterials,
+    beaconMaterials,
+    waterNormalMap,
+    trafficSim,
+    taillightMat: taillightBrakeMat,
+    headlightBeamMat,
+    constructionZone,
+  };
 }

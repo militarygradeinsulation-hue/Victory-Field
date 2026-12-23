@@ -101,6 +101,8 @@ export type LiveOpsCrisisKind =
   | 'concession_rush'
   | 'sponsor_bid'
   | 'vip_suite'
+  | 'entertainment'
+  | 'facilities'
   | 'traffic'
   | 'construction'
   | 'no_show'
@@ -121,6 +123,10 @@ export interface LiveOpsCrisis {
   secondsLeft: number;
   trafficDelta?: number;
   shiftDelta?: number;
+  cashRewardQuick?: number;
+  cashRewardFull?: number;
+  buzzDeltaQuick?: number;
+  buzzDeltaFull?: number;
   weatherEffect?: 'clear' | 'partly' | 'overcast' | 'fog' | 'rain' | 'storm' | 'snow';
   roadFrictionLabel?: string;
 }

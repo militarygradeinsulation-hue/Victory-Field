@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { CAMERA_PRESETS } from '../data/parkData';
 import type {
   AimZone,
+  CameraFollowPrefs,
   CameraFollowStyle,
   CameraPresetId,
   DifficultyMode,
@@ -13,8 +14,10 @@ import type {
   PlayableGameMode,
   WeatherMode,
 } from '../types/stadium';
+import { DEFAULT_CAMERA_FOLLOW_PREFS } from '../types/stadium';
 import { BallparkAudio } from './audio';
 import { buildActors, type ActorsBuildResult } from './geometry/actors';
+import type { ArticulatedLimbRefs } from './geometry/people';
 import { buildField, type FieldBuildResult } from './geometry/field';
 import { buildIndianapolisSkyline, type SkylineBuildResult } from './geometry/skyline';
 import { buildStadiumBowl, type StadiumBuildResult } from './geometry/stadium';
@@ -73,6 +76,15 @@ const _sunColorSunset = new THREE.Color(0xff9b54);
 const _moonColor = new THREE.Color(0x8bb4e8);
 const _overcastColor = new THREE.Color(0x6e7b87);
 const _stormColor = new THREE.Color(0x262f3b);
+const _tmpTop = new THREE.Color();
+const _tmpHor = new THREE.Color();
+const _fogTop = new THREE.Color(0x9caab6);
+const _fogHor = new THREE.Color(0xd2dbe2);
+const _snowTop = new THREE.Color(0x9aaec2);
+const _snowHor = new THREE.Color(0xcad5e2);
+const _cloudWhite = new THREE.Color(0xffffff);
+const _cloudSunset = new THREE.Color(0xffbfa0);
+const _lightningColor = new THREE.Color(0xcbd5e1);
 
 type PlayPhase = 'idle' | 'windup' | 'pitch' | 'batted' | 'return';
 
@@ -92,10 +104,6 @@ export class VictoryFieldEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private isSoftwareGl: boolean;
-  /** Phones, tablets, low-memory devices, or a device that already lost its GPU context once. */
-  private lowPower = false;
-  private lostFallbackTimer: number | null = null;
-  private qualitySharp = true;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -227,7 +235,8 @@ export class VictoryFieldEngine {
   private targetAttendancePct = 0.29;
   private crowdFillRank: number[] = [];
   private followBallMode = true;
-  private followStyle: CameraFollowStyle = 'broadcast';
+  private followPrefs: CameraFollowPrefs = { ...DEFAULT_CAMERA_FOLLOW_PREFS };
+  private userManualHold = false;
   private specBallCamActive = false;
   private opsHeatmapVisible = false;
   private reducedMotion = false;
@@ -308,28 +317,17 @@ export class VictoryFieldEngine {
       }
     })();
 
-    this.lowPower = (() => {
-      try {
-        const touch = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
-        const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
-        const lostBefore = window.localStorage?.getItem('vf-gfx-low') === '1';
-        return touch || mem <= 4 || lostBefore;
-      } catch {
-        return false;
-      }
-    })();
-
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: initialGl,
-      antialias: !this.isSoftwareGl && !this.lowPower,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'default',
     });
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.94; // Balanced, soft, glare-free exposure
-    this.renderer.setPixelRatio(this.pickPixelRatio(w, h, true));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -356,6 +354,9 @@ export class VictoryFieldEngine {
     this.controls.update();
     this.controls.addEventListener('start', () => {
       this.camTransitioning = false;
+      this.userManualHold = true;
+      this.specBallCamActive = false;
+      this.followBallCamera = false;
       if (this.controls.autoRotate) {
         this.controls.autoRotate = false;
         this.callbacks.onAutoRotateChanged?.(false);
@@ -480,6 +481,7 @@ export class VictoryFieldEngine {
     order.forEach((item, rank) => {
       this.crowdFillRank[item.idx] = rank / Math.max(1, nSlots);
     });
+    this.syncLegacyCrowdSeats();
 
     this.applyEnvironmentState(true);
     this.updateScoreboardTexture();
@@ -588,13 +590,13 @@ export class VictoryFieldEngine {
     }
 
     // Balanced 3-point stadium lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0x88b4e6, 0x3b4d33, 0.72);
+    this.hemiLight = new THREE.HemisphereLight(0xc2dcf7, 0x456b3b, 0.84);
     this.scene.add(this.hemiLight);
 
     this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
     this.sunLight.position.set(-340, 260, 180);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(this.lowPower ? 1024 : 2048, this.lowPower ? 1024 : 2048);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 40;
     this.sunLight.shadow.camera.far = 1400;
     const d = 440;
@@ -682,7 +684,6 @@ export class VictoryFieldEngine {
       this.camera.fov = this.camGoalFov;
     }
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.pickPixelRatio(w, h, this.qualitySharp));
     this.renderer.setSize(w, h);
   };
 
@@ -794,57 +795,18 @@ export class VictoryFieldEngine {
     }
   };
 
-  /**
-   * Keep the drawing buffer inside what the GPU can hold. A tablet at devicePixelRatio 2 renders
-   * ~11M pixels plus shadows, which makes mobile GPUs drop the context (and the app fall back to 2D).
-   */
-  private pickPixelRatio(w: number, h: number, sharp: boolean) {
-    if (this.isSoftwareGl) return 1;
-    const dpr = window.devicePixelRatio || 1;
-    const budget = this.lowPower ? (sharp ? 2.4e6 : 1.4e6) : sharp ? 8.3e6 : 3.7e6;
-    const fit = Math.sqrt(budget / Math.max(1, w * h));
-    return Math.max(0.6, Math.min(dpr, this.lowPower ? 1.5 : 2, fit));
-  }
-
-  /** After a GPU context loss, run lighter from then on so it does not happen again. */
-  private enterLowPower() {
-    this.lowPower = true;
-    try {
-      window.localStorage?.setItem('vf-gfx-low', '1');
-    } catch {
-      // storage blocked
-    }
-  }
-
   private handleContextLost = (e: Event) => {
     e.preventDefault();
     if (this.contextLost) return;
     this.contextLost = true;
-    this.enterLowPower();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
-    // The browser usually gives the context back within a moment; only show the 2D view if it doesn't.
-    if (this.lostFallbackTimer !== null) window.clearTimeout(this.lostFallbackTimer);
-    this.lostFallbackTimer = window.setTimeout(() => {
-      this.lostFallbackTimer = null;
-      if (this.contextLost && !this.disposed) this.callbacks.onContextLost?.();
-    }, 4000);
+    this.callbacks.onContextLost?.();
   };
 
   private handleContextRestored = () => {
     if (this.disposed) return;
     this.contextLost = false;
-    if (this.lostFallbackTimer !== null) {
-      window.clearTimeout(this.lostFallbackTimer);
-      this.lostFallbackTimer = null;
-    }
-    const cw = Math.max(1, this.container.clientWidth);
-    const ch = Math.max(1, this.container.clientHeight);
-    this.renderer.setPixelRatio(this.pickPixelRatio(cw, ch, true));
-    this.renderer.setSize(cw, ch);
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.map?.dispose();
-    this.sunLight.shadow.map = null;
     this.rebuildEnvironmentMap();
     this.renderer.shadowMap.needsUpdate = true;
     this.clock.getDelta();
@@ -855,6 +817,7 @@ export class VictoryFieldEngine {
   // --- PUBLIC API ---
 
   public setCameraPreset(id: CameraPresetId) {
+    this.userManualHold = false;
     if (id === 'construction') {
       this.focusOnBottleneckTarget('construction');
       return;
@@ -873,6 +836,7 @@ export class VictoryFieldEngine {
     kind: 'traffic' | 'parking' | 'construction' | 'concessions' | 'merch' | 'entertainment' | 'weather',
     standName?: string,
   ) {
+    this.userManualHold = false;
     const aspect = Math.max(0.35, this.container.clientWidth / Math.max(1, this.container.clientHeight));
     this.controls.autoRotate = false;
     this.callbacks.onAutoRotateChanged?.(false);
@@ -979,10 +943,7 @@ export class VictoryFieldEngine {
   public setQuality(mode: 'sharp' | 'fast') {
     if (this.isSoftwareGl) return;
     const isSharp = mode === 'sharp';
-    this.qualitySharp = isSharp;
-    const cw = Math.max(1, this.container.clientWidth);
-    const ch = Math.max(1, this.container.clientHeight);
-    this.renderer.setPixelRatio(this.pickPixelRatio(cw, ch, isSharp));
+    this.renderer.setPixelRatio(isSharp ? Math.min(window.devicePixelRatio, 1.75) : 1);
     this.renderer.shadowMap.enabled = isSharp;
     this.sunLight.castShadow = isSharp;
     this.renderer.shadowMap.needsUpdate = true;
@@ -1048,19 +1009,27 @@ export class VictoryFieldEngine {
 
   public setFollowBallMode(on: boolean) {
     this.followBallMode = on;
+    this.userManualHold = false;
     if (!on && this.specBallCamActive) {
       this.specBallCamActive = false;
-      this.setCameraPreset(this.activePreset);
+    }
+  }
+
+  public setFollowPrefs(prefs: CameraFollowPrefs) {
+    const styleChanged = this.followPrefs.style !== prefs.style;
+    this.followPrefs = { ...prefs };
+    this.followBallMode = prefs.style !== 'off';
+    if (styleChanged) {
+      this.userManualHold = false;
+    }
+    if (prefs.style === 'off') {
+      this.followBallCamera = false;
+      this.specBallCamActive = false;
     }
   }
 
   public setFollowStyle(style: CameraFollowStyle) {
-    this.followStyle = style;
-    this.followBallMode = style !== 'off';
-    if (style === 'off' && this.specBallCamActive) {
-      this.specBallCamActive = false;
-      this.setCameraPreset(this.activePreset);
-    }
+    this.setFollowPrefs({ ...this.followPrefs, style });
   }
 
   public canReplay(): boolean {
@@ -1083,6 +1052,7 @@ export class VictoryFieldEngine {
     this.replayDuration = Math.max(2.6, this.lastReplayPath.length * 0.045);
     this.replaySavedPreset = this.activePreset;
     this.camTransitioning = false;
+    this.userManualHold = false;
     this.audio.playReplayStinger();
     this.callbacks.onReplayChanged?.(true, this.lastReplayLabel);
     this.callbacks.onCommentary?.(
@@ -1101,17 +1071,30 @@ export class VictoryFieldEngine {
   }
 
   private applySmoothFollowCamera(bp: THREE.Vector3, dt: number) {
-    if (this.followStyle === 'off' || this.followStyle === 'bottlenecks') return;
-    const dampCam = this.reducedMotion ? 8.0 : 2.6;
-    const dampTgt = this.reducedMotion ? 9.0 : 4.6;
-    if (this.followStyle === 'broadcast' || this.followStyle === 'tour') {
+    const style = this.followPrefs.style;
+    if (this.userManualHold || style === 'off' || style === 'bottlenecks') return;
+
+    const smoothMul =
+      this.followPrefs.smoothness === 'snappy' ? 1.65 : this.followPrefs.smoothness === 'cinematic' ? 0.55 : 1.0;
+    const dampCam = (this.reducedMotion ? 8.0 : 2.6) * smoothMul;
+    const dampTgt = (this.reducedMotion ? 9.0 : 4.6) * smoothMul;
+
+    if (style === 'glance') {
+      // Gentle target glance: keeps camera position fixed where user placed it
+      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x * 0.72, dampTgt, dt);
+      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(4, bp.y * 0.55), dampTgt, dt);
+      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z * 0.72, dampTgt, dt);
+      return;
+    }
+
+    if (style === 'broadcast' || style === 'tour' || style === 'homeruns') {
       this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x * 0.88, dampTgt, dt);
       this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(5, bp.y * 0.7), dampTgt, dt);
       this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z * 0.9, dampTgt, dt);
       this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, bp.x * 0.35 + 16, dampCam, dt);
       this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(26, bp.y * 0.65 + 18), dampCam, dt);
       this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, Math.min(96, bp.z + 92), dampCam, dt);
-    } else if (this.followStyle === 'chase') {
+    } else if (style === 'chase') {
       this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, bp.x, dampTgt * 1.2, dt);
       this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(3, bp.y * 0.85), dampTgt * 1.2, dt);
       this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, bp.z, dampTgt * 1.2, dt);
@@ -1210,8 +1193,10 @@ export class VictoryFieldEngine {
     return { bases: next, runs };
   }
 
-  private returnCameraToPlate() {
+  private returnCameraToPlate(force = false) {
     this.followBallCamera = false;
+    if (force) this.userManualHold = false;
+    if (!force && (!this.followPrefs.returnAfterPlay || this.userManualHold)) return;
     if (this.kidGame.active && this.kidGame.mode === 'duel') {
       this.camGoalPos.set(2.5, 10.5, -84);
       this.camGoalTarget.set(0, 3.2, 0);
@@ -1316,7 +1301,7 @@ export class VictoryFieldEngine {
     this.kidGame.pitchInfo = undefined;
     if (mode === 'duel') this.setupDuel(diff, null);
     this.dressPlayers();
-    this.returnCameraToPlate();
+    this.returnCameraToPlate(true);
     this.syncMatchToScoreboard();
     this.updateScoreboardTexture();
     this.callbacks.onGameUpdate({ ...this.gameState });
@@ -1337,8 +1322,37 @@ export class VictoryFieldEngine {
     else this.startKidGame(this.kidGame.difficulty, this.kidGame.mode);
   }
 
+  private syncLegacyCrowdSeats() {
+    const crowd = this.actors.crowd;
+    const slots = crowd.slots;
+    for (let i = 0; i < slots.length; i++) {
+      if (this.crowdFillRank[i] > this.targetAttendancePct) {
+        _dummy.position.set(0, -100, 0);
+        _dummy.scale.set(0.0001, 0.0001, 0.0001);
+        _dummy.updateMatrix();
+        crowd.bodies.setMatrixAt(i, _dummy.matrix);
+        crowd.heads.setMatrixAt(i, _dummy.matrix);
+      } else {
+        const slot = slots[i];
+        const sc = 0.9 + ((i * 37) % 10) * 0.022;
+        _dummy.position.set(slot.x, slot.y + 1.15 * sc, slot.z);
+        _dummy.rotation.set(0, slot.rotY, 0);
+        _dummy.scale.set(sc, sc, sc);
+        _dummy.updateMatrix();
+        crowd.bodies.setMatrixAt(i, _dummy.matrix);
+        _dummy.position.set(slot.x, slot.y + 2.65 * sc, slot.z);
+        _dummy.scale.setScalar(sc);
+        _dummy.updateMatrix();
+        crowd.heads.setMatrixAt(i, _dummy.matrix);
+      }
+    }
+    crowd.bodies.instanceMatrix.needsUpdate = true;
+    crowd.heads.instanceMatrix.needsUpdate = true;
+  }
+
   public setAttendanceFill(pct: number) {
     this.targetAttendancePct = THREE.MathUtils.clamp(pct, 0.08, 1);
+    this.syncLegacyCrowdSeats();
     this.audio.setCrowdBaseLevel(this.targetAttendancePct);
   }
 
@@ -1551,8 +1565,14 @@ export class VictoryFieldEngine {
       this.lastReplayLabel = `${call.label.toUpperCase()} · ${c.ev.toFixed(0)} mph`;
       this.pushMark(pt, call.kind === 'out' ? 'X' : 'H');
       finished = playerBatting ? this.applyHitForPlayer(call, c) : this.applyHitForAi(call, c);
-      const big = call.kind === 'homerun' || call.kind === 'double' || call.kind === 'triple';
-      this.followBallCamera = big ? this.followStyle !== 'off' : this.followBallMode;
+      const style = this.followPrefs.style;
+      if (!this.followPrefs.followInBatting || style === 'off' || style === 'bottlenecks' || this.userManualHold) {
+        this.followBallCamera = false;
+      } else if (style === 'homeruns') {
+        this.followBallCamera = call.kind === 'homerun';
+      } else {
+        this.followBallCamera = true;
+      }
     }
     this.atBatPrev = pt;
     if (kg.phase !== 'finished' && !finished) {
@@ -1935,7 +1955,7 @@ export class VictoryFieldEngine {
     }
     kg.career = { levelId: level.id, title: level.title, objectives: level.objectives.map((o) => ({ label: o.label, done: false })) };
     this.dressPlayers();
-    this.returnCameraToPlate();
+    this.returnCameraToPlate(true);
     this.syncMatchToScoreboard();
     this.updateScoreboardTexture();
     this.callbacks.onGameUpdate({ ...this.gameState });
@@ -2144,9 +2164,9 @@ export class VictoryFieldEngine {
     const sunZ = -180 + Math.sin(dayAngle) * 160;
     this.sunLight.position.set(isDay ? sunX : -220, isDay ? sunY : 360, isDay ? sunZ : 240);
 
-    // Blend sky zenith & horizon colors smoothly
-    const top = new THREE.Color();
-    const hor = new THREE.Color();
+    // Blend sky zenith & horizon colors smoothly (zero allocation)
+    const top = _tmpTop;
+    const hor = _tmpHor;
     let glowStrength = 0.0;
     let lightNightMix = 0.0; // 0 = full day, 1 = full night (stadium lights ON!)
 
@@ -2189,8 +2209,8 @@ export class VictoryFieldEngine {
       glowStrength *= 0.1;
       lightNightMix = Math.max(lightNightMix, 0.85);
     } else if (isFog) {
-      top.lerp(new THREE.Color(0x9caab6), 0.84);
-      hor.lerp(new THREE.Color(0xd2dbe2), 0.88);
+      top.lerp(_fogTop, 0.84);
+      hor.lerp(_fogHor, 0.88);
       glowStrength *= 0.15;
       lightNightMix = Math.max(lightNightMix, 0.52);
     } else if (this.weather === 'rain' || this.weather === 'overcast') {
@@ -2199,8 +2219,8 @@ export class VictoryFieldEngine {
       glowStrength *= 0.2;
       lightNightMix = Math.max(lightNightMix, 0.45);
     } else if (this.weather === 'snow') {
-      top.lerp(new THREE.Color(0x9aaec2), 0.75);
-      hor.lerp(new THREE.Color(0xcad5e2), 0.72);
+      top.lerp(_snowTop, 0.75);
+      hor.lerp(_snowHor, 0.72);
       glowStrength *= 0.25;
       lightNightMix = Math.max(lightNightMix, 0.3);
     }
@@ -2230,7 +2250,7 @@ export class VictoryFieldEngine {
     // Stars & cloud visibility
     this.starMat.opacity = isOvercast ? 0 : Math.max(0, lightNightMix - 0.35) * 1.1;
     this.clouds.forEach((cg) => {
-      cg.visible = this.weather !== 'clear' ? true : true;
+      cg.visible = true;
       cg.children.forEach((m) => {
         const mat = (m as THREE.Mesh).material as THREE.MeshStandardMaterial;
         if (this.weather === 'storm') {
@@ -2240,27 +2260,27 @@ export class VictoryFieldEngine {
           mat.color.setHex(0x8894a1);
           mat.opacity = 0.88;
         } else {
-          mat.color.lerpColors(new THREE.Color(0xffffff), new THREE.Color(0xffbfa0), glowStrength * 0.45);
+          mat.color.lerpColors(_cloudWhite, _cloudSunset, glowStrength * 0.45);
           mat.opacity = this.weather === 'partly' ? 0.82 : 0.42;
         }
       });
     });
 
-    // Crisp warm-sun vs cool-sky contrast — rich architectural depth without harsh glare!
-    const baseSun = sunElev > 0.2 ? 1.88 : sunElev > -0.08 ? 1.24 : 0.52;
+    // Crisp warm-sun vs cool-sky contrast — stadium floodlights keep grass green at night!
+    const baseSun = sunElev > 0.2 ? 1.88 : sunElev > -0.08 ? 1.35 : 0.88;
     this.sunLight.intensity =
-      (isOvercast ? baseSun * 0.62 : baseSun) + this.lightningFlash * 1.8;
+      (isOvercast ? baseSun * 0.68 : baseSun) + this.lightningFlash * 1.8;
     this.sunLight.color.copy(
       this.lightningFlash > 0.2
-        ? new THREE.Color(0xcbd5e1)
+        ? _lightningColor
         : sunElev > 0.25
           ? _sunColorDay
           : sunElev > -0.08
             ? _sunColorSunset
             : _moonColor,
     );
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.76, 0.42 + lightNightMix * 0.22, lightNightMix);
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.36, 0.56, lightNightMix);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.84, 0.66, lightNightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.38, 0.62, lightNightMix);
 
     // Gentle stadium lights & subtle glow cones (never blinding!)
     const towerGlow = THREE.MathUtils.clamp(lightNightMix * 0.95, 0, 1);
@@ -2284,12 +2304,16 @@ export class VictoryFieldEngine {
       m.emissiveIntensity = 0.16 + lightNightMix * 0.28;
     });
 
+    // Street car headlight beam cones glow softly at dusk/night/fog/storm
+    this.skyline.headlightBeamMat.opacity =
+      lightNightMix > 0.35 ? Math.min(0.42, (lightNightMix - 0.35) * 0.65) : 0;
+
     // Precipitation, umbrellas & matte rain-dampened turf (zero harsh plastic glare!)
     this.rainLines.visible = isRain;
     this.snowPoints.visible = isSnow;
     this.actors.crowd.umbrellas.visible = isRain;
-    this.field.fieldMaterial.roughness = isRain ? 0.86 : 0.96;
-    this.field.fieldMaterial.color.setHex(isRain ? 0xcad6cf : 0xffffff);
+    this.field.fieldMaterial.roughness = isRain ? 0.82 : 0.9;
+    this.field.fieldMaterial.color.setHex(isRain ? 0xddebe0 : 0xffffff);
 
     if (!initial) {
       this.updateScoreboardTexture();
@@ -2428,7 +2452,7 @@ export class VictoryFieldEngine {
         }
 
         // Dynamic Follow-Ball Camera using selected smooth style!
-        if (this.followBallCamera && this.physics.pos.z < -20) {
+        if (this.followBallCamera && !this.userManualHold && this.physics.pos.z < -20) {
           this.applySmoothFollowCamera(this.physics.pos, dt);
         }
       }
@@ -2465,7 +2489,7 @@ export class VictoryFieldEngine {
               ? `Bot ${this.kidGame.inning} · ${this.kidGame.outs} out${this.kidGame.outs === 1 ? '' : 's'} · Batter Up!`
               : 'Ready for the next pitch!';
         }
-        this.returnCameraToPlate();
+        this.returnCameraToPlate(false);
         this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
       }
     }
@@ -2476,8 +2500,11 @@ export class VictoryFieldEngine {
     this.field.ballShadow.scale.setScalar(altScale);
     (this.field.ballShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.75 - bp.y * 0.008, 0.14, 0.75);
 
-    this.trailHistory.pop();
-    this.trailHistory.unshift(bp.clone());
+    const reusedTrail = this.trailHistory.pop();
+    if (reusedTrail) {
+      reusedTrail.copy(bp);
+      this.trailHistory.unshift(reusedTrail);
+    }
     const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < this.trailHistory.length; i++) {
       attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);
@@ -2666,10 +2693,15 @@ export class VictoryFieldEngine {
         runner1.rightLeg.rotation.x = -Math.sin(this.elapsed * 16) * 0.72;
       }
 
-      // Broadcast / Home Run Trajectory Camera Mode (respects user Follow Style!)
+      // Broadcast / Home Run Trajectory Camera Mode (respects user Follow Style & manual hold!)
+      const style = this.followPrefs.style;
       const shouldTrack =
-        this.followStyle !== 'off' &&
-        (this.followBallMode || this.currentOutcome === 'homerun' || this.currentOutcome === 'double');
+        !this.userManualHold &&
+        style !== 'off' &&
+        style !== 'bottlenecks' &&
+        (style === 'homeruns'
+          ? this.currentOutcome === 'homerun'
+          : this.followBallMode || this.currentOutcome === 'homerun' || this.currentOutcome === 'double');
       if (shouldTrack && this.physics.pos.z < -8 && !this.replayActive) {
         this.specBallCamActive = true;
         this.camTransitioning = false;
@@ -2685,7 +2717,9 @@ export class VictoryFieldEngine {
         this.phaseTime = 0;
         if (this.specBallCamActive) {
           this.specBallCamActive = false;
-          this.setCameraPreset(this.activePreset);
+          if (this.followPrefs.returnAfterPlay && !this.userManualHold) {
+            this.setCameraPreset(this.activePreset);
+          }
         }
         this.updateScoreboardTexture();
         this.callbacks.onGameUpdate({ ...this.gameState });
@@ -2704,9 +2738,12 @@ export class VictoryFieldEngine {
     this.field.ballShadow.scale.setScalar(altScale);
     (this.field.ballShadow.material as THREE.MeshBasicMaterial).opacity = THREE.MathUtils.clamp(0.75 - bp.y * 0.008, 0.14, 0.75);
 
-    // Update baseball motion trail
-    this.trailHistory.pop();
-    this.trailHistory.unshift(bp.clone());
+    // Update baseball motion trail (zero allocation)
+    const reusedTrail = this.trailHistory.pop();
+    if (reusedTrail) {
+      reusedTrail.copy(bp);
+      this.trailHistory.unshift(reusedTrail);
+    }
     const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
     for (let i = 0; i < this.trailHistory.length; i++) {
       attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);
@@ -2751,45 +2788,6 @@ export class VictoryFieldEngine {
 
     const doCrowdUpdate = !this.isSoftwareGl || Math.floor(this.elapsed * 6) !== Math.floor((this.elapsed - dt) * 6);
     if (doCrowdUpdate) {
-      const waveAngle = -Math.PI * 0.65 + this.waveProgress * Math.PI * 1.3;
-      const slots = crowd.slots;
-      const count = slots.length;
-      const isCheering = this.cheerTimer > 0;
-      for (let i = 0; i < count; i++) {
-        const slot = slots[i];
-        const phase = crowd.phases[i];
-        let hop = Math.sin(this.elapsed * 2.1 + phase) * 0.08;
-        if (isCheering) {
-          hop += Math.abs(Math.sin(this.elapsed * 8.0 + phase * 3)) * 1.3;
-        }
-        if (this.waveProgress >= 0) {
-          const dist = Math.abs(slot.angle - waveAngle);
-          if (dist < 0.28) {
-            hop += (1 - dist / 0.28) * 3.0;
-          }
-        }
-        if (this.crowdFillRank[i] > this.targetAttendancePct) {
-          _dummy.position.set(0, -100, 0);
-          _dummy.scale.set(0.0001, 0.0001, 0.0001);
-          _dummy.updateMatrix();
-          crowd.bodies.setMatrixAt(i, _dummy.matrix);
-          crowd.heads.setMatrixAt(i, _dummy.matrix);
-          continue;
-        }
-        const sc = 0.9 + ((i * 37) % 10) * 0.022;
-        _dummy.position.set(slot.x, slot.y + 1.15 * sc + hop, slot.z);
-        _dummy.rotation.set(0, slot.rotY, 0);
-        _dummy.scale.set(sc, sc, sc);
-        _dummy.updateMatrix();
-        crowd.bodies.setMatrixAt(i, _dummy.matrix);
-
-        _dummy.position.set(slot.x, slot.y + 2.65 * sc + hop, slot.z);
-        _dummy.scale.setScalar(sc);
-        _dummy.updateMatrix();
-        crowd.heads.setMatrixAt(i, _dummy.matrix);
-      }
-      crowd.bodies.instanceMatrix.needsUpdate = true;
-      crowd.heads.instanceMatrix.needsUpdate = true;
       const fanDt = Math.min(0.5, this.elapsed - this.lastFanUpdate);
       this.lastFanUpdate = this.elapsed;
       this.fans.update({
@@ -2904,37 +2902,25 @@ export class VictoryFieldEngine {
       (this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // Moving cars on Maryland St, Washington St, & West St — slowed by rush hour, construction, fog/snow/rain!
-    const trafficSpeedScale =
-      THREE.MathUtils.clamp(1.25 - this.trafficLevel * 0.95, 0.18, 1.0) *
-      (this.weather === 'snow' ? 0.58 : this.weather === 'fog' ? 0.7 : this.weather === 'storm' ? 0.62 : 1.0);
-    this.skyline.cars.forEach((c) => {
-      c.pos += c.speed * trafficSpeedScale * dt;
-      if (c.pos > c.max) c.pos = c.min;
-      if (c.pos < c.min) c.pos = c.max;
-      if (c.axis === 'x') c.mesh.position.x = c.pos;
-      else c.mesh.position.z = c.pos;
-    });
-
-    // Pulse red brake lights brighter when traffic backs up so bottlenecks visually pop
-    if (this.trafficLevel >= 0.56) {
-      const pulse = this.reducedMotion ? 1.0 : 0.72 + Math.sin(this.elapsed * 5.2) * 0.28;
-      this.skyline.taillightMat.color.setRGB(pulse, 0.08 * pulse, 0.08 * pulse);
-    } else {
-      this.skyline.taillightMat.color.setHex(0xc81e1e);
-    }
-
-    // Animate circling / queuing cars inside SW & SE surface parking lots
-    const lotSlowdown = THREE.MathUtils.clamp(1.15 - this.trafficLevel * 0.65, 0.35, 1.0);
-    const motionAmp = this.reducedMotion ? 0.2 : 1.0;
-    this.skyline.parkingCars.forEach((pc) => {
-      const t = this.elapsed * pc.speed * lotSlowdown * motionAmp + pc.phase;
-      const ox = Math.cos(t) * 44;
-      const oz = Math.sin(t) * 26;
-      pc.mesh.position.x = pc.baseX + ox;
-      pc.mesh.position.z = pc.baseZ + oz;
-      pc.mesh.rotation.y = Math.atan2(-Math.cos(t) * 26, -Math.sin(t) * 44);
-    });
+    // Signalized street traffic with safe bumper headway, brake lights, and dusk/night headlights
+    const weatherSpeedFactor =
+      this.weather === 'snow' ? 0.62 : this.weather === 'fog' ? 0.72 : this.weather === 'storm' ? 0.65 : 1.0;
+    const isDuskOrNight = this.hourOfDay < 6.4 || this.hourOfDay >= 18.4 || this.weather === 'storm' || this.weather === 'fog';
+    this.skyline.trafficSim.updateSignals(this.elapsed);
+    this.skyline.trafficSim.updateStreetTraffic(
+      this.elapsed,
+      dt,
+      this.trafficLevel,
+      weatherSpeedFactor,
+      this.constructionActive,
+      isDuskOrNight,
+    );
+    this.skyline.trafficSim.updateParkingLotTraffic(
+      dt,
+      this.trafficLevel,
+      this.reducedMotion ? 0.25 : 1.0,
+      isDuskOrNight,
+    );
 
     // Flash amber warning beacons on active W. Maryland St construction bottleneck
     if (this.constructionActive && this.skyline.constructionZone.visible) {
@@ -2960,7 +2946,7 @@ export class VictoryFieldEngine {
       if (m.map) m.map.offset.x = (this.elapsed * 0.04) % 1;
     }
 
-    // Float & spin visible 3D concourse ops indicators + gentle queue bob for standing fans
+    // Float & spin visible 3D concourse ops indicators + lively articulated queue fans
     this.venues.standIndicators.forEach((ind, i) => {
       if (ind.group.visible) {
         ind.group.position.y = 18.8 + Math.sin(this.elapsed * 3.2 + i) * 0.85;
@@ -2970,14 +2956,118 @@ export class VictoryFieldEngine {
         ind.queueFans.forEach((fg, q) => {
           if (!fg.visible) return;
           const phase = this.elapsed * (1.2 + (q % 3) * 0.25) + i * 1.1 + q * 0.9;
-          fg.position.y = Math.sin(phase * 1.6) * 0.025;
+          fg.position.y = Math.sin(phase * 1.6) * 0.03;
           const baseZ = (fg.userData.baseRotZ as number | undefined) ?? 0;
-          fg.rotation.z = baseZ + Math.sin(phase * 0.7) * 0.018;
-          const head = fg.getObjectByName('head');
-          if (head) head.rotation.y = Math.sin(phase * 0.45 + q) * 0.22;
+          const baseYaw = (fg.userData.baseYaw as number | undefined) ?? Math.PI;
+          fg.rotation.z = baseZ + Math.sin(phase * 0.7) * 0.022;
+          fg.rotation.y = baseYaw + Math.sin(phase * 0.35 + q) * 0.14;
+          const limbs = fg.userData.limbs as ArticulatedLimbRefs | undefined;
+          if (limbs) {
+            limbs.head.rotation.y = Math.sin(phase * 0.65 + q * 1.7) * 0.32;
+            limbs.head.rotation.x = limbs.hasPhone ? -0.22 + Math.sin(phase * 0.5) * 0.05 : Math.sin(phase * 0.4) * 0.08;
+            if (limbs.hasCup) {
+              const sip = Math.max(0, Math.sin(this.elapsed * 0.55 + q * 1.9));
+              limbs.armR.rotation.x = -0.32 - sip * sip * 0.38;
+            } else if (!limbs.hasPhone && !limbs.hasBag) {
+              limbs.armR.rotation.x = -0.06 + Math.sin(phase * 0.85) * 0.14;
+            }
+          } else {
+            const head = fg.getObjectByName('head');
+            if (head) head.rotation.y = Math.sin(phase * 0.45 + q) * 0.22;
+          }
         });
       }
     });
+
+    // Lifelike concourse walkers strolling, chatting in pairs, and pausing along plazas
+    if (!this.reducedMotion) {
+      const motionScale = this.targetAttendancePct > 0.15 ? 1 : 0.6;
+      for (let i = 0; i < this.venues.walkers.length; i++) {
+        const w = this.venues.walkers[i];
+        const l = w.limbs;
+        const p0 = w.waypoints[w.segment];
+        const p1 = w.waypoints[(w.segment + 1) % w.waypoints.length];
+        const dx = p1[0] - p0[0];
+        const dz = p1[2] - p0[2];
+        const segLen = Math.max(1, Math.hypot(dx, dz));
+
+        if (w.pauseTimer > 0) {
+          w.pauseTimer = Math.max(0, w.pauseTimer - dt);
+          l.legL.rotation.x = THREE.MathUtils.damp(l.legL.rotation.x, 0, 7, dt);
+          l.legR.rotation.x = THREE.MathUtils.damp(l.legR.rotation.x, 0, 7, dt);
+          l.armL.rotation.x = THREE.MathUtils.damp(l.armL.rotation.x, l.hasTray ? -0.34 : 0, 6, dt);
+          if (!l.hasCup && !l.hasPhone) {
+            l.armR.rotation.x = THREE.MathUtils.damp(l.armR.rotation.x, Math.sin(this.elapsed * 2.1 + w.phase) * 0.16, 6, dt);
+          }
+          l.head.rotation.y = w.hasPartner
+            ? w.partnerSide * (0.45 + Math.sin(this.elapsed * 1.4 + w.phase) * 0.15)
+            : Math.sin(this.elapsed * 1.1 + w.phase) * 0.36;
+          w.root.position.y = p0[1] + (p1[1] - p0[1]) * w.t;
+        } else {
+          w.t += (w.speed * motionScale * dt) / segLen;
+          if (w.t >= 1) {
+            w.t -= 1;
+            w.segment = (w.segment + 1) % w.waypoints.length;
+            if (((i + w.segment) % 4) === 0) {
+              w.pauseTimer = 1.6 + (i % 3) * 0.8;
+            }
+          }
+          const np0 = w.waypoints[w.segment];
+          const np1 = w.waypoints[(w.segment + 1) % w.waypoints.length];
+          const ndx = np1[0] - np0[0];
+          const ndz = np1[2] - np0[2];
+          const nlen = Math.max(1, Math.hypot(ndx, ndz));
+          const nx = -ndz / nlen;
+          const nz = ndx / nlen;
+          const stridePhase = this.elapsed * w.speed * 0.95 + w.phase;
+          const swing = Math.sin(stridePhase) * 0.44;
+          const bob = Math.abs(Math.cos(stridePhase)) * 0.1;
+
+          w.root.position.set(
+            np0[0] + ndx * w.t + nx * w.lateralOffset,
+            np0[1] + (np1[1] - np0[1]) * w.t + bob,
+            np0[2] + ndz * w.t + nz * w.lateralOffset,
+          );
+          const targetYaw = Math.atan2(ndx, ndz);
+          let yawDiff = targetYaw - w.root.rotation.y;
+          while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+          while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+          w.root.rotation.y += yawDiff * Math.min(1, dt * 6);
+
+          l.legL.rotation.x = swing;
+          l.legR.rotation.x = -swing;
+          if (!l.hasTray) l.armL.rotation.x = -swing * 0.65;
+          if (!l.hasCup && !l.hasPhone && !l.hasBag) l.armR.rotation.x = swing * 0.65;
+          else if (l.hasCup) l.armR.rotation.x = -0.32 - Math.max(0, Math.sin(this.elapsed * 0.6 + w.phase)) * 0.25;
+          l.head.rotation.y = w.hasPartner
+            ? w.partnerSide * 0.28 + Math.sin(this.elapsed * 1.5 + w.phase) * 0.18
+            : Math.sin(this.elapsed * 0.8 + w.phase) * 0.22;
+        }
+      }
+
+      // Outdoor OT Team Store cap-table shoppers & friendly counter staff
+      for (let i = 0; i < this.venues.shoppers.length; i++) {
+        const sh = this.venues.shoppers[i];
+        const l = sh.limbs;
+        const p = this.elapsed * 1.1 + sh.phase;
+        sh.root.rotation.y = sh.baseYaw + Math.sin(p * 0.45) * 0.25;
+        l.head.rotation.y = Math.sin(p * 0.9) * 0.35;
+        l.head.rotation.x = Math.sin(p * 0.7) * 0.1;
+        if (!l.hasCup && !l.hasPhone) {
+          l.armR.rotation.x = -0.45 + Math.sin(p * 1.3) * 0.24;
+        }
+      }
+
+      for (let i = 0; i < this.venues.workers.length; i++) {
+        const wk = this.venues.workers[i];
+        const l = wk.userData.limbs as ArticulatedLimbRefs | undefined;
+        if (!l) continue;
+        const p = this.elapsed * 1.6 + i * 1.7;
+        l.head.rotation.y = Math.sin(p * 0.6) * 0.32;
+        l.armR.rotation.x = -0.42 + Math.sin(p * 1.4) * 0.22;
+        l.armL.rotation.x = -0.38 + Math.cos(p * 1.2) * 0.18;
+      }
+    }
 
     // Refresh scoreboard clock occasionally
     if (this.elapsed - this.lastScoreboardPush > 15) {
@@ -3081,7 +3171,7 @@ export class VictoryFieldEngine {
       return;
     }
     const rawDelta = this.clock.getDelta();
-    const dt = Math.min(rawDelta, 0.08);
+    const dt = Math.min(rawDelta, 0.05);
     this.elapsed += dt;
 
     if (this.replayActive && this.lastReplayPath.length >= 2) {
@@ -3096,8 +3186,11 @@ export class VictoryFieldEngine {
       this.field.ballShadow.position.set(rp.x, 0.16, rp.z);
       const altScale = 0.75 + Math.min(rp.y * 0.045, 3.2);
       this.field.ballShadow.scale.setScalar(altScale);
-      this.trailHistory.pop();
-      this.trailHistory.unshift(rp.clone());
+      const reusedTrail = this.trailHistory.pop();
+      if (reusedTrail) {
+        reusedTrail.copy(rp);
+        this.trailHistory.unshift(reusedTrail);
+      }
       const attr = this.actors.ballTrail.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.trailHistory.length; i++) {
         attr.setXYZ(i, this.trailHistory[i].x, this.trailHistory[i].y, this.trailHistory[i].z);

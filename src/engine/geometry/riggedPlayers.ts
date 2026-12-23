@@ -299,9 +299,11 @@ export class RiggedPlayers {
     this.fadeTo(rig, clip, 0.08, startAt);
   }
 
+  private tmpPos = new THREE.Vector3();
+
   public update(dt: number) {
     if (!this.ready) return;
-    const p = new THREE.Vector3();
+    const p = this.tmpPos;
     for (const rig of this.rigs) {
       const g = rig.src.group;
       g.getWorldPosition(p);

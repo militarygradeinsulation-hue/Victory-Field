@@ -1,7 +1,13 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Music, Sparkles, Sun, Video } from 'lucide-react';
 import { CAMERA_PRESETS, TIME_PRESETS, WEATHER_OPTIONS } from '../data/parkData';
-import type { CameraFollowStyle, CameraPresetId, GameSnapshot, WeatherMode } from '../types/stadium';
+import type {
+  CameraFollowPrefs,
+  CameraFollowStyle,
+  CameraPresetId,
+  GameSnapshot,
+  WeatherMode,
+} from '../types/stadium';
 
 type DockTab = 'views' | 'sky' | 'park';
 
@@ -29,7 +35,9 @@ interface BottomDockProps {
   quality: 'sharp' | 'fast';
   onToggleQuality: () => void;
   followStyle: CameraFollowStyle;
+  followPrefs: CameraFollowPrefs;
   onChangeFollowStyle: (style: CameraFollowStyle) => void;
+  onChangeFollowPrefs: (patch: Partial<CameraFollowPrefs>) => void;
   onTriggerReplay: () => void;
   musicOn: boolean;
   onToggleMusic: () => void;
@@ -73,7 +81,9 @@ export function BottomDock({
   quality,
   onToggleQuality,
   followStyle,
+  followPrefs,
   onChangeFollowStyle,
+  onChangeFollowPrefs,
   onTriggerReplay,
   musicOn,
   onToggleMusic,
@@ -208,28 +218,34 @@ export function BottomDock({
             </button>
             <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
             {([
+              ['off', 'Cam: Free'],
+              ['glance', 'Cam: Glance'],
+              ['homeruns', 'Cam: HRs'],
               ['broadcast', 'Cam: TV'],
               ['chase', 'Cam: Chase'],
               ['skyline', 'Cam: Wide'],
               ['bottlenecks', 'Cam: Issues'],
               ['tour', 'Cam: Director'],
-              ['off', 'Cam: Off'],
             ] as [CameraFollowStyle, string][]).map(([style, label]) => (
               <button
                 key={style}
                 onClick={() => onChangeFollowStyle(style)}
                 title={
-                  style === 'bottlenecks'
-                    ? 'Auto-follow live traffic, parking, construction & stand queues'
-                    : style === 'tour'
-                      ? 'Director mode: follow live hits AND sweep to active bottlenecks'
-                      : style === 'broadcast'
-                        ? 'Track batted balls with TV framing'
-                        : style === 'chase'
-                          ? 'Chase behind hit balls'
-                          : style === 'skyline'
-                            ? 'Wide stadium tracking shot'
-                            : 'Manual free camera'
+                  style === 'off'
+                    ? 'Manual free camera (never chases the ball)'
+                    : style === 'glance'
+                      ? 'Keep camera position fixed, gently turn view toward the ball'
+                      : style === 'homeruns'
+                        ? 'Only track Home Runs'
+                        : style === 'bottlenecks'
+                          ? 'Auto-follow live traffic, parking, construction & stand queues'
+                          : style === 'tour'
+                            ? 'Director mode: follow live hits AND sweep to active bottlenecks'
+                            : style === 'broadcast'
+                              ? 'Track batted balls with TV framing'
+                              : style === 'chase'
+                                ? 'Chase behind hit balls'
+                                : 'Wide stadium tracking shot'
                 }
                 className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   followStyle === style
@@ -240,6 +256,39 @@ export function BottomDock({
                 {label}
               </button>
             ))}
+            <button
+              onClick={() => onChangeFollowPrefs({ followInBatting: !followPrefs.followInBatting })}
+              title="Whether to follow hits while playing Batting / Derby mode"
+              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                followPrefs.followInBatting
+                  ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                  : 'bg-white/6 text-slate-300 hover:bg-white/14'
+              }`}
+            >
+              {followPrefs.followInBatting ? 'Bat Follow: On' : 'Bat Follow: Off'}
+            </button>
+            <button
+              onClick={() => onChangeFollowPrefs({ returnAfterPlay: !followPrefs.returnAfterPlay })}
+              title="Auto-return camera to preset after play ends"
+              className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                followPrefs.returnAfterPlay
+                  ? 'bg-sky-500/20 text-sky-200 ring-1 ring-sky-400/40'
+                  : 'bg-white/6 text-slate-300 hover:bg-white/14'
+              }`}
+            >
+              {followPrefs.returnAfterPlay ? 'Auto-Return: On' : 'Auto-Return: Off'}
+            </button>
+            <button
+              onClick={() => {
+                const order: ('snappy' | 'smooth' | 'cinematic')[] = ['snappy', 'smooth', 'cinematic'];
+                const next = order[(order.indexOf(followPrefs.smoothness) + 1) % order.length];
+                onChangeFollowPrefs({ smoothness: next });
+              }}
+              title="Cycle camera follow glide smoothness"
+              className="rounded-md bg-white/6 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/14 transition-colors whitespace-nowrap shrink-0 cursor-pointer capitalize"
+            >
+              Glide: {followPrefs.smoothness}
+            </button>
             <button
               onClick={onTriggerReplay}
               title="Instant slow-mo replay of last hit (R)"
