@@ -1140,6 +1140,10 @@ export class VictoryFieldEngine {
 
   private updateIntroSweep(dt: number): boolean {
     if (this.introSweep < 0) return false;
+    if (this.kidGame.active || this.replayActive) {
+      this.introSweep = -1;
+      return false;
+    }
     this.introSweep += dt;
     const frac = Math.min(1, this.introSweep / this.introSweepDuration);
     // Keyframed broadcast open: postcard skyline, fly over the wall, drop to field level, settle behind the plate.
