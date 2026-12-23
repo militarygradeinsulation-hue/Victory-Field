@@ -66,6 +66,21 @@ export function KidsGameHud({
   const sweetLeftPct = (state.sweetStart / 1.15) * 100;
   const sweetWidthPct = ((state.sweetEnd - state.sweetStart) / 1.15) * 100;
   const isDerby = state.mode === 'derby';
+  const sweetMid = (state.sweetStart + state.sweetEnd) / 2;
+  const timingDelta = state.timingProgress - sweetMid;
+  const timingAbs = Math.abs(timingDelta);
+  const swingGrade =
+    state.phase === 'result' || state.phase === 'finished'
+      ? state.lastDistanceFt <= 0 && state.lastPoints <= 0
+        ? (timingDelta < 0 ? 'EARLY' : 'LATE')
+        : timingAbs < 0.05
+          ? 'PERFECT'
+          : timingAbs < 0.12
+            ? 'GOOD'
+            : timingDelta < 0
+              ? 'EARLY'
+              : 'LATE'
+      : null;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-[max(0.625rem,env(safe-area-inset-bottom))] z-30 flex flex-col items-center gap-1.5 px-2.5 sm:px-4">
@@ -343,7 +358,7 @@ export function KidsGameHud({
             </div>
             {state.hintText && (
               <div className="mt-1 truncate text-[10px] text-slate-400">
-                {state.paused ? 'PAUSED — tap Play or press P to resume.' : state.hintText}
+                {state.paused ? 'PAUSED - tap Play or press P to resume.' : state.hintText}
               </div>
             )}
           </div>
@@ -368,8 +383,15 @@ export function KidsGameHud({
               </button>
             )}
             {state.phase === 'result' && (
-              <div className="px-2 py-1.5 text-xs font-mono font-semibold text-[#fbbf24] tabular-nums whitespace-nowrap">
-                {state.lastPoints > 0 ? `+${state.lastPoints}` : 'Next...'}
+              <div className="flex items-center gap-2 px-1 py-1">
+                {swingGrade && (
+                  <span className={`rounded px-2 py-1 text-[10px] font-black tracking-wider ${swingGrade === 'PERFECT' ? 'bg-amber-400 text-slate-950' : swingGrade === 'GOOD' ? 'bg-emerald-400/20 text-emerald-200 border border-emerald-400/30' : 'bg-white/10 text-slate-200 border border-white/10'}`}>
+                    {swingGrade}
+                  </span>
+                )}
+                <div className="text-xs font-mono font-semibold text-[#fbbf24] tabular-nums whitespace-nowrap">
+                  {state.lastPoints > 0 ? `+${state.lastPoints}` : state.lastDistanceFt > 0 ? `${state.lastDistanceFt} ft` : 'Next...'}
+                </div>
               </div>
             )}
             {state.phase === 'finished' && (
