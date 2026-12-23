@@ -1680,17 +1680,20 @@ export default function App() {
       </button>
 
       {/* Simple quick actions (fun-first) */}
-      <div className="pointer-events-auto absolute left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#0b1526]/78 px-2 py-1.5 shadow-lg backdrop-blur sm:top-4">
+      <div className="pointer-events-auto absolute left-1/2 top-[4.5rem] z-30 flex max-w-[94vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#0b1526]/82 px-2.5 py-2 shadow-lg backdrop-blur sm:top-4 sm:rounded-full">
+        <div className="px-2 text-[11px] font-mono text-amber-200/90 tabular-nums">
+          IND {game.homeScore} · VIS {game.awayScore} <span className="text-white/40">|</span> {game.isTop ? 'Top' : 'Bot'} {game.inning}
+        </div>
         <button
           type="button"
           onClick={() => { setMobileView(true); setDockCollapsed(true); setOwnerOpen(false); engineRef.current?.startKidGame(kidGame.difficulty); }}
           className="rounded-full bg-[#b51e2e] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white hover:brightness-110"
         >
-          Hit
+          Play Ball
         </button>
         <button
           type="button"
-          onClick={() => { handleRunGameDay(); }}
+          onClick={() => { handleRunGameDay(); showToast('Simmed a game day. Check the crowd and cash.'); }}
           className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/16"
         >
           Sim Day
@@ -1702,6 +1705,13 @@ export default function App() {
           aria-pressed={autoSim}
         >
           {autoSim ? 'Auto On' : 'Watch'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setHourOfDay((h) => (h > 18 || h < 6 ? 13.5 : 20.5))}
+          className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/16"
+        >
+          {hourOfDay > 18 || hourOfDay < 6 ? 'Day' : 'Night'}
         </button>
       </div>
 
