@@ -692,8 +692,11 @@ export default function App() {
         },
         onHomeRunHit: () => {
           setCelebrationPulse((p) => p + 1);
-      sfxRef.current?.play('homerun');
+          sfxRef.current?.play('homerun');
+          sfxRef.current?.play('crowd');
           bumpChallenge('chal-first-hr', 1);
+          commentatorRef.current?.speak('Crushed! That ball is outta here!', 'pbp', { priority: 2 });
+          window.setTimeout(() => engineRef.current?.triggerInstantReplay(), 900);
         },
         onContextLost: () => {
           setWebglError(true);
@@ -1688,6 +1691,20 @@ export default function App() {
             {game.pitchCount > 0 && (
               <div className="mt-1 font-mono text-[10px] text-slate-300/80">Pitches {game.pitchCount} · Crowd {game.crowdMood}</div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Hit stat popup */}
+      {kidGame.active && kidGame.phase === 'result' && (kidGame.lastDistanceFt > 0 || kidGame.lastExitVeloMph > 0) && (
+        <div className="pointer-events-none absolute right-3 top-36 z-20 sm:right-6 sm:top-28">
+          <div className="rounded-xl border border-amber-300/20 bg-[#0b1526]/82 px-3 py-2 shadow-xl backdrop-blur">
+            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#d4a34b]">Ball Flight</div>
+            <div className="mt-1 grid grid-cols-3 gap-3 font-mono tabular-nums">
+              <div><div className="text-[9px] text-slate-400">EV</div><div className="text-sm font-bold text-white">{kidGame.lastExitVeloMph.toFixed(0)}<span className="text-[10px] text-slate-300"> mph</span></div></div>
+              <div><div className="text-[9px] text-slate-400">DIST</div><div className="text-sm font-bold text-[#fbbf24]">{Math.round(kidGame.lastDistanceFt)}<span className="text-[10px] text-slate-300"> ft</span></div></div>
+              <div><div className="text-[9px] text-slate-400">PTS</div><div className="text-sm font-bold text-emerald-300">{kidGame.lastPoints > 0 ? `+${kidGame.lastPoints}` : '0'}</div></div>
+            </div>
           </div>
         </div>
       )}
