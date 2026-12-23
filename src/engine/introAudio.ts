@@ -130,14 +130,14 @@ export function fadeOutAndStopAudio(audio: HTMLAudioElement, durationMs = 550): 
   }
   const startTime = performance.now();
   const step = (now: number) => {
-    const t = Math.min(1, (now - startTime) / durationMs);
-    audio.volume = Math.max(0, startVol * (1 - t));
+    const t = Math.min(1, Math.max(0, (now - startTime) / durationMs));
+    audio.volume = Math.max(0, Math.min(1, startVol * (1 - t)));
     if (t < 1 && !audio.paused) {
       window.requestAnimationFrame(step);
     } else {
       audio.pause();
       audio.currentTime = 0;
-      audio.volume = startVol;
+      audio.volume = Math.max(0, Math.min(1, startVol));
     }
   };
   window.requestAnimationFrame(step);
