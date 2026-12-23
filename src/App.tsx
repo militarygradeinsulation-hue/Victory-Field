@@ -1679,6 +1679,32 @@ export default function App() {
         {mobileView ? 'Full View' : 'Mobile View'}
       </button>
 
+      {/* Simple quick actions (fun-first) */}
+      <div className="pointer-events-auto absolute left-1/2 top-16 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/10 bg-[#0b1526]/78 px-2 py-1.5 shadow-lg backdrop-blur sm:top-4">
+        <button
+          type="button"
+          onClick={() => { setMobileView(true); setDockCollapsed(true); setOwnerOpen(false); engineRef.current?.startKidGame(kidGame.difficulty); }}
+          className="rounded-full bg-[#b51e2e] px-3 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white hover:brightness-110"
+        >
+          Hit
+        </button>
+        <button
+          type="button"
+          onClick={() => { handleRunGameDay(); }}
+          className="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-white/16"
+        >
+          Sim Day
+        </button>
+        <button
+          type="button"
+          onClick={() => setAutoSim((v) => !v)}
+          className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${autoSim ? 'bg-emerald-500/25 text-emerald-200' : 'bg-white/10 text-white'} hover:bg-white/16`}
+          aria-pressed={autoSim}
+        >
+          {autoSim ? 'Auto On' : 'Watch'}
+        </button>
+      </div>
+
       {/* Seamless 60fps 2D Broadcast Ballpark fallback when WebGL is blocked or lost */}
       {webglError && (
         <div className="absolute inset-0 z-10 h-full w-full">

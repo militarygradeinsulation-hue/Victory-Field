@@ -116,6 +116,7 @@ export class VictoryFieldEngine {
   private venues!: VenueBuildResult;
   private skyline!: SkylineBuildResult;
   private airTraffic: { blimp: THREE.Group; heli: THREE.Group; heliRotor: THREE.Object3D; heliBlade2: THREE.Object3D } | null = null;
+  private ambientWalkers: Array<{ group: THREE.Group; ax: number; az: number; bx: number; bz: number; t: number; speed: number; dir: 1 | -1 }> = [];
   private park!: TrueScaleParkResult;
   private actors!: ActorsBuildResult;
 
@@ -472,6 +473,25 @@ export class VictoryFieldEngine {
 
     this.scene.add(air);
     this.airTraffic = { blimp, heli, heliRotor, heliBlade2: tailRotor };
+
+    // Ambient pedestrians around the plaza/sidewalks (simple lively walkers)
+    const walkerColors = [0xdbe4f0, 0xf2c57c, 0x8fb7ff, 0xf28b82, 0xc7f0d8, 0xffffff];
+    const walkerPaths: Array<[number, number, number, number]> = [
+      [-120, 150, 120, 150], [ -80, 165, 160, 165], [220, 210, 340, 210], [-260, 210, -160, 210],
+      [80, 120, 80, 220], [-40, 130, -40, 230], [260, 140, 260, 300], [-300, 140, -300, 260],
+    ];
+    walkerPaths.forEach((p, i) => {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.7, 1.6, 4, 8), new THREE.MeshStandardMaterial({ color: walkerColors[i % walkerColors.length], roughness: 0.8 }));
+      body.position.y = 1.55;
+      g.add(body);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), new THREE.MeshStandardMaterial({ color: 0xf1d6c3, roughness: 0.7 }));
+      head.position.y = 2.75;
+      g.add(head);
+      g.position.set(p[0], 0, p[1]);
+      this.scene.add(g);
+      this.ambientWalkers.push({ group: g, ax: p[0], az: p[1], bx: p[2], bz: p[3], t: Math.random(), speed: 0.015 + Math.random() * 0.02, dir: Math.random() > 0.5 ? 1 : -1 });
+    });
 
     // Subtle crisp 3D strike-zone frame visible only in batting mode
     const szPts = [
@@ -2943,6 +2963,20 @@ export class VictoryFieldEngine {
       this.airTraffic.heliBlade2.rotation.x += dt * 22;
       const heliVisible = Math.sin(t * 0.04) > -0.35; // comes/goes periodically
       heli.visible = heliVisible;
+    }
+
+    // Ambient pedestrians strolling around the ballpark plaza.
+    for (const w of this.ambientWalkers) {
+      w.t += w.speed * dt * w.dir;
+      if (w.t > 1) { w.t = 1; w.dir = -1; }
+      if (w.t < 0) { w.t = 0; w.dir = 1; }
+      const x = w.ax + (w.bx - w.ax) * w.t;
+      const z = w.az + (w.bz - w.az) * w.t;
+      w.group.position.set(x, 0, z);
+      const dx = (w.bx - w.ax) * w.dir;
+      const dz = (w.bz - w.az) * w.dir;
+      if (Math.abs(dx) + Math.abs(dz) > 0.001) w.group.rotation.y = Math.atan2(dx, dz);
+      w.group.position.y = Math.sin(this.elapsed * 6 + x * 0.1) * 0.03;
     }
 
     // Animate Rain streaks
