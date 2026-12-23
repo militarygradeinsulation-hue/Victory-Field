@@ -45,6 +45,14 @@ interface TopHudProps {
   onOpenDrawer: (tab: VenueDrawerTab) => void;
 }
 
+function BaseDot({ on }: { on: boolean }) {
+  return (
+    <span
+      className={`inline-block h-2.5 w-2.5 rotate-45 rounded-[2px] border ${on ? 'border-amber-200 bg-[#fbbf24] shadow-[0_0_8px_rgba(251,191,36,0.7)]' : 'border-white/25 bg-white/5'}`}
+    />
+  );
+}
+
 export function TopHud({
   game,
   audioOn,
@@ -72,14 +80,13 @@ export function TopHud({
   onOpenDrawer,
 }: TopHudProps) {
   return (
-    <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-center justify-between gap-2 px-2.5 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
-      {/* Slim Top-Left Title + Owner Cash & Fill% */}
-      <div className="flex items-center gap-1.5 min-w-0 shrink">
+    <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
+      <div className="flex items-start gap-1.5 min-w-0 shrink">
         <button
           onClick={onToggleOwner}
           title="Open Owner's Office"
           className="pointer-events-auto flex items-center gap-2 rounded-lg border border-[#d4a34b]/25 px-2.5 py-1.5 sm:px-3 min-w-0 shrink hover:border-[#d4a34b]/55 transition-colors cursor-pointer"
-          style={{ backgroundColor: 'rgba(12, 21, 36, 0.84)' }}
+          style={{ backgroundColor: 'rgba(12, 21, 36, 0.86)' }}
         >
           <IndyOriginalCrest className="hidden sm:block h-6 w-6 shrink-0" />
           <div className="flex items-center gap-2 min-w-0 tabular-nums">
@@ -101,17 +108,41 @@ export function TopHud({
             >
               {franchiseFillPct}% full
             </span>
-            <span aria-hidden="true" className="hidden lg:inline text-white/25 text-xs">·</span>
-            <span className="hidden lg:inline font-mono text-xs text-slate-300 whitespace-nowrap">
-              {game.homeScore}–{game.awayScore} {game.isTop ? 'T' : 'B'}{game.inning}
-            </span>
           </div>
         </button>
 
-        {/* Always-Visible In-Game Clock Pill */}
+        <div
+          className="pointer-events-auto hidden md:flex items-stretch overflow-hidden rounded-lg border border-white/12 shadow-lg"
+          style={{ backgroundColor: 'rgba(10, 18, 30, 0.9)' }}
+        >
+          <div className="flex flex-col justify-center px-2.5 py-1 bg-[#164030]/90 min-w-[62px]">
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px] font-bold text-white tabular-nums">
+              <span className="text-emerald-200">IND</span><span>{game.homeScore}</span>
+            </div>
+            <div className="flex items-center justify-between gap-2 font-mono text-[11px] font-bold text-white/90 tabular-nums">
+              <span className="text-slate-300">VIS</span><span>{game.awayScore}</span>
+            </div>
+          </div>
+          <div className="flex flex-col justify-center px-2.5 py-1 border-l border-white/10 min-w-[64px]">
+            <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#fbbf24] tabular-nums">
+              {game.isTop ? 'Top' : 'Bot'} {game.inning}
+            </div>
+            <div className="font-mono text-[10px] text-slate-200 tabular-nums">
+              {game.balls}-{game.strikes} <span className="text-slate-400">{game.outs}O</span>
+            </div>
+          </div>
+          <div className="flex items-center justify-center px-2.5 border-l border-white/10" title="Bases">
+            <div className="relative h-6 w-6">
+              <span className="absolute left-1/2 top-0 -translate-x-1/2"><BaseDot on={game.bases[1]} /></span>
+              <span className="absolute right-0 top-1/2 -translate-y-1/2"><BaseDot on={game.bases[2]} /></span>
+              <span className="absolute left-0 top-1/2 -translate-y-1/2"><BaseDot on={game.bases[0]} /></span>
+            </div>
+          </div>
+        </div>
+
         <button
           onClick={onOpenMap}
-          title={`${dayPeriodLabel}${trafficLabel ? ` · ${trafficLabel}` : ''} — tap for neighborhood map`}
+          title={`${dayPeriodLabel}${trafficLabel ? ` · ${trafficLabel}` : ''} - tap for neighborhood map`}
           className={`pointer-events-auto flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-mono tabular-nums transition-colors cursor-pointer shrink-0 ${
             trafficHeavy
               ? 'border-amber-400/60 text-amber-200 hover:border-amber-300'
@@ -127,7 +158,6 @@ export function TopHud({
         </button>
       </div>
 
-      {/* Compact Top-Right Actions */}
       <div
         className="pointer-events-auto flex items-center gap-0.5 rounded-lg border border-white/12 p-1 shrink-0"
         style={{ backgroundColor: 'rgba(12, 21, 36, 0.84)' }}
