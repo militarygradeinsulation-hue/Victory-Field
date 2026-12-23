@@ -92,24 +92,33 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
 
   // --- LIVE PARKING LOT CARS (arrive, park, leave) ---
   const parkingCars: ParkingLotCar[] = [];
+  const lotDims = (baseX: number, baseZ: number) => {
+    if (baseX < 0) return { w: 152, d: 118, baseX, baseZ }; // SW lot
+    return { w: 134, d: 114, baseX, baseZ }; // SE lot
+  };
   const makeSpots = (baseX: number, baseZ: number) => {
-    const aisleX = baseX + 8;
-    const westX = baseX - 28;
-    const eastX = baseX + 44;
-    const zSlotsWest = [baseZ - 46, baseZ - 2, baseZ + 42];
-    const zSlotsEast = [baseZ - 24, baseZ + 24];
+    const { w, d } = lotDims(baseX, baseZ);
+    const aisleX = baseX + w * 0.06;
+    const westX = baseX - w * 0.22;
+    const eastX = baseX + w * 0.30;
+    const zSlotsWest = [baseZ - d * 0.28, baseZ, baseZ + d * 0.28];
+    const zSlotsEast = [baseZ - d * 0.14, baseZ + d * 0.18];
     const spots: Array<{ x: number; z: number; face: number; aisleX: number }> = [];
     for (const z of zSlotsWest) spots.push({ x: westX, z, face: Math.PI / 2, aisleX });
     for (const z of zSlotsEast) spots.push({ x: eastX, z, face: -Math.PI / 2, aisleX });
     return spots;
   };
   const makeEntry = (baseX: number, baseZ: number, spot: { x: number; z: number; aisleX: number }) => {
-    const entryX = baseX + 18; const entryZ = baseZ + 98; const gateZ = baseZ + 72; const aisleX = spot.aisleX;
-    const alignZ = spot.z + (spot.z < baseZ ? 10 : -10);
+    const { d } = lotDims(baseX, baseZ);
+    const entryX = baseX + (baseX < 0 ? 10 : -6);
+    const entryZ = baseZ + d * 0.52;
+    const gateZ = baseZ + d * 0.36;
+    const aisleX = spot.aisleX;
+    const alignZ = spot.z + (spot.z < baseZ ? 8 : -8);
     return [
-      { x: entryX, z: entryZ, speed: 8 }, { x: entryX, z: gateZ, speed: 6 },
-      { x: aisleX, z: gateZ, speed: 5.5 }, { x: aisleX, z: alignZ, speed: 4.5 },
-      { x: spot.x, z: spot.z, speed: 2.2 },
+      { x: entryX, z: entryZ, speed: 7.5 }, { x: entryX, z: gateZ, speed: 5.5 },
+      { x: aisleX, z: gateZ, speed: 5.0 }, { x: aisleX, z: alignZ, speed: 4.0 },
+      { x: spot.x, z: spot.z, speed: 2.0 },
     ];
   };
 

@@ -347,9 +347,11 @@ export class VictoryFieldEngine {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.06;
-    this.controls.minDistance = 4;
+    this.controls.minDistance = 18;
     this.controls.maxDistance = 1400;
-    this.controls.maxPolarAngle = Math.PI * 0.492;
+    this.controls.minPolarAngle = Math.PI * 0.12;
+    this.controls.maxPolarAngle = Math.PI * 0.455;
+    this.controls.maxTargetRadius = 900;
     this.controls.target.set(...startPreset.target);
     this.controls.update();
     this.controls.addEventListener('start', () => {
@@ -3127,6 +3129,20 @@ export class VictoryFieldEngine {
     }
 
     this.controls.update();
+
+    // Keep camera and target above field/ground so the view never slips under the stadium.
+    const minCamY = 6;
+    const minTargetY = 0.5;
+    if (this.camera.position.y < minCamY) {
+      const dy = minCamY - this.camera.position.y;
+      this.camera.position.y = minCamY;
+      this.controls.target.y += dy;
+    }
+    if (this.controls.target.y < minTargetY) {
+      const dy = minTargetY - this.controls.target.y;
+      this.controls.target.y = minTargetY;
+      this.camera.position.y += dy;
+    }
   }
 
   private afterDraw(cb: () => void) {
