@@ -269,6 +269,8 @@ export class VictoryFieldEngine {
   private replayDuration = 3.2;
   private replaySavedPreset: CameraPresetId = 'aerial';
   private replayShot = -1;
+  private introSweep = -1; // -1 inactive, else seconds elapsed
+  private introSweepDuration = 5.6;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -359,6 +361,7 @@ export class VictoryFieldEngine {
     this.controls.update();
     this.controls.addEventListener('start', () => {
       this.camTransitioning = false;
+      this.introSweep = -1;
       this.userManualHold = true;
       this.specBallCamActive = false;
       this.followBallCamera = false;
@@ -776,6 +779,7 @@ export class VictoryFieldEngine {
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
     this.keysPressed.add(e.code);
+    this.introSweep = -1;
     if (e.code === 'Space') {
       e.preventDefault();
       if (this.kidGame.active) {
@@ -1122,6 +1126,54 @@ export class VictoryFieldEngine {
     return this.lastReplayPath.length >= 10;
   }
 
+  /** TV-style establishing sweep: skyline postcard -> outfield flyover -> behind the plate. Any input cancels it. */
+  public playCinematicIntro(): void {
+    if (this.kidGame.active || this.replayActive) return;
+    this.introSweep = 0;
+    this.camTransitioning = false;
+    this.userManualHold = false;
+    if (this.controls.autoRotate) {
+      this.controls.autoRotate = false;
+      this.callbacks.onAutoRotateChanged?.(false);
+    }
+  }
+
+  private updateIntroSweep(dt: number): boolean {
+    if (this.introSweep < 0) return false;
+    this.introSweep += dt;
+    const frac = Math.min(1, this.introSweep / this.introSweepDuration);
+    // Keyframed broadcast open: postcard skyline, fly over the wall, drop to field level, settle behind the plate.
+    const keys = [
+      { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
+      { pos: [60, 78, -300], tgt: [0, 12, -80], fov: 50 },
+      { pos: [-14, 22, -150], tgt: [0, 8, -20], fov: 52 },
+      { pos: [0, 10, 42], tgt: [0, 14, -220], fov: 52 },
+    ];
+    const segments = keys.length - 1;
+    const seg = Math.min(segments - 1, Math.floor(frac * segments));
+    const local = frac * segments - seg;
+    const eased = local * local * (3 - 2 * local);
+    const a = keys[seg];
+    const b = keys[seg + 1];
+    this.camera.position.set(
+      a.pos[0] + (b.pos[0] - a.pos[0]) * eased,
+      a.pos[1] + (b.pos[1] - a.pos[1]) * eased,
+      a.pos[2] + (b.pos[2] - a.pos[2]) * eased,
+    );
+    this.controls.target.set(
+      a.tgt[0] + (b.tgt[0] - a.tgt[0]) * eased,
+      a.tgt[1] + (b.tgt[1] - a.tgt[1]) * eased,
+      a.tgt[2] + (b.tgt[2] - a.tgt[2]) * eased,
+    );
+    this.camera.fov = a.fov + (b.fov - a.fov) * eased;
+    this.camera.updateProjectionMatrix();
+    if (frac >= 1) {
+      this.introSweep = -1;
+      this.setCameraPreset('homeplate');
+    }
+    return true;
+  }
+
   public triggerInstantReplay(): boolean {
     if (this.lastReplayPath.length < 10) {
       // Seed a quick demo HR swing so the user can always experience replay on demand
@@ -1135,6 +1187,7 @@ export class VictoryFieldEngine {
     }
     this.replayActive = true;
     this.replayElapsed = 0;
+    this.introSweep = -1;
     this.replayDuration = Math.max(2.6, this.lastReplayPath.length * 0.045);
     this.replaySavedPreset = this.activePreset;
     this.replayShot = -1;
@@ -3200,6 +3253,10 @@ export class VictoryFieldEngine {
   }
 
   private updateCamera(dt: number) {
+    if (this.updateIntroSweep(dt)) {
+      this.controls.update();
+      return;
+    }
     // Track Rowdie smoothly when Rowdie preset is active
     if (this.activePreset === 'rowdie' && !this.camTransitioning) {
       const rp = this.actors.rowdie.group.position;

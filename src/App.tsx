@@ -1305,6 +1305,8 @@ export default function App() {
       setFranchise(next);
     }
     setIntroOpen(false);
+    // TV-style establishing sweep when the 3D park is first revealed
+    window.setTimeout(() => engineRef.current?.playCinematicIntro(), 120);
   };
 
   const handleResolveScenarioChoice = (scenarioId: string, choice: ScenarioChoice) => {
