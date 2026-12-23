@@ -90,26 +90,79 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   const cTmp = new THREE.Color();
   const dummy = new THREE.Object3D();
 
-  // --- LIVE CIRCLING / QUEUING PARKING LOT CARS (evenly spaced with smooth headway) ---
+  // --- LIVE PARKING LOT CARS (arrive, park, leave) ---
   const parkingCars: ParkingLotCar[] = [];
+  const makeSpots = (baseX: number, baseZ: number) => {
+    const aisleX = baseX + 8;
+    const westX = baseX - 28;
+    const eastX = baseX + 44;
+    const zSlotsWest = [baseZ - 46, baseZ - 2, baseZ + 42];
+    const zSlotsEast = [baseZ - 24, baseZ + 24];
+    const spots: Array<{ x: number; z: number; face: number; aisleX: number }> = [];
+    for (const z of zSlotsWest) spots.push({ x: westX, z, face: Math.PI / 2, aisleX });
+    for (const z of zSlotsEast) spots.push({ x: eastX, z, face: -Math.PI / 2, aisleX });
+    return spots;
+  };
+  const makeEntry = (baseX: number, baseZ: number, spot: { x: number; z: number; aisleX: number }) => {
+    const entryX = baseX + 18; const entryZ = baseZ + 98; const gateZ = baseZ + 72; const aisleX = spot.aisleX;
+    const alignZ = spot.z + (spot.z < baseZ ? 10 : -10);
+    return [
+      { x: entryX, z: entryZ, speed: 8 }, { x: entryX, z: gateZ, speed: 6 },
+      { x: aisleX, z: gateZ, speed: 5.5 }, { x: aisleX, z: alignZ, speed: 4.5 },
+      { x: spot.x, z: spot.z, speed: 2.2 },
+    ];
+  };
+
   lotConfigs.forEach(([lx, lz], lotIdx) => {
     const nLot = 5;
+    const spots = makeSpots(lx, lz);
     for (let k = 0; k < nLot; k++) {
       const style = vehicleStyles[(k + lotIdx * 2) % vehicleStyles.length];
       const pc = buildRealisticCar(style, k + lotIdx * 3, headlightMat, taillightIdleMat);
-      const phase = (k / nLot) * Math.PI * 2 + lotIdx * 0.6;
-      pc.position.set(lx + Math.cos(phase) * 46, 0.14, lz + Math.sin(phase) * 28);
+      const spot = spots[k % spots.length];
+      const roll = (k + lotIdx) % 3;
+      let state: 'parked' | 'entering' | 'cooldown' = 'parked';
+      let timer = 8 + k * 7 + lotIdx * 3;
+      let waypoints: Array<{ x: number; z: number; speed: number }> = [];
+      let wpIndex = 0;
+      let heading = spot.face;
+      if (roll === 0) {
+        state = 'parked';
+        pc.position.set(spot.x, 0.14, spot.z);
+        pc.rotation.y = spot.face;
+        timer = 10 + k * 9 + lotIdx * 5;
+      } else if (roll === 1) {
+        state = 'entering';
+        waypoints = makeEntry(lx, lz, spot);
+        wpIndex = 1;
+        pc.position.set(waypoints[0].x, 0.14, waypoints[0].z);
+        heading = Math.atan2(waypoints[1].x - waypoints[0].x, waypoints[1].z - waypoints[0].z);
+        pc.rotation.y = heading;
+        timer = 0;
+      } else {
+        state = 'cooldown';
+        pc.position.set(lx + 18, -10, lz + 130);
+        timer = 3 + k * 4 + lotIdx * 2;
+      }
       group.add(pc);
-      const desiredSpeed = 0.27 + (k % 3) * 0.04;
+      const desiredSpeed = 5.5 + (k % 3) * 0.8;
       parkingCars.push({
         mesh: pc,
         lotIndex: lotIdx,
         baseX: lx,
         baseZ: lz,
-        phase,
-        speed: desiredSpeed,
+        state,
+        spotIndex: k % spots.length,
+        waypoints,
+        wpIndex,
+        timer,
+        dwellMin: 18,
+        dwellMax: 45,
+        speed: state === 'entering' ? desiredSpeed * 0.6 : 0,
         desiredSpeed,
-        braking: false,
+        braking: state !== 'entering',
+        heading,
+        phase: 0,
       });
     }
   });

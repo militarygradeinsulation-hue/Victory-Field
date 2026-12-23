@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+﻿import * as THREE from 'three';
 import { TRUE_SCALE_PLATES } from '../data/trueScalePark';
 import type { VehicleStyle } from './geometry/vehicles';
 
@@ -20,15 +20,27 @@ export interface StreetCar {
   braking: boolean;
 }
 
+export type ParkingCarState = 'entering' | 'maneuvering' | 'parked' | 'leaving' | 'cooldown';
+
 export interface ParkingLotCar {
   mesh: THREE.Group;
   lotIndex: number;
   baseX: number;
   baseZ: number;
-  phase: number;
+  // state machine
+  state: ParkingCarState;
+  spotIndex: number;
+  waypoints: Array<{ x: number; z: number; speed: number }>;
+  wpIndex: number;
+  timer: number;
+  dwellMin: number;
+  dwellMax: number;
   speed: number;
   desiredSpeed: number;
   braking: boolean;
+  heading: number;
+  // legacy fields kept for compatibility
+  phase: number;
 }
 
 export interface TrafficSignalRig {
@@ -105,7 +117,6 @@ export function createTrafficSignalRig(
   const boxGeo = new THREE.BoxGeometry(1.7, 4.4, 1.4);
   const bulbGeo = new THREE.SphereGeometry(0.42, 7, 7);
 
-  // NW corner pole & arm serving E-W traffic; SE corner pole serving N-S traffic
   const poleEW = new THREE.Mesh(poleGeo, poleMat);
   poleEW.position.set(-35, 10, -34);
   group.add(poleEW);
@@ -169,6 +180,58 @@ function getPhaseOffsetForIntersection(x: number): number {
   return x === INTERSECTION_COORDS.X_CAPITOL_AVE ? 4.5 : 0;
 }
 
+type LotSpot = { x: number; z: number; face: number; aisleX: number };
+
+function buildLotSpots(baseX: number, baseZ: number): LotSpot[] {
+  // 5 spots per lot: 3 on west side, 2 on east side of a central aisle.
+  // Spots face toward aisle (cars park perpendicular-ish / angled in).
+  const aisleX = baseX + 8;
+  const westX = baseX - 28;
+  const eastX = baseX + 44;
+  const zSlotsWest = [baseZ - 46, baseZ - 2, baseZ + 42];
+  const zSlotsEast = [baseZ - 24, baseZ + 24];
+  const spots: LotSpot[] = [];
+  for (const z of zSlotsWest) spots.push({ x: westX, z, face: Math.PI / 2, aisleX });
+  for (const z of zSlotsEast) spots.push({ x: eastX, z, face: -Math.PI / 2, aisleX });
+  return spots;
+}
+
+function buildEntryPath(baseX: number, baseZ: number, spot: LotSpot): Array<{ x: number; z: number; speed: number }> {
+  const entryX = baseX + 18;
+  const entryZ = baseZ + 98; // south entrance
+  const gateZ = baseZ + 72;
+  const aisleX = spot.aisleX;
+  const alignZ = spot.z + (spot.z < baseZ ? 10 : -10);
+  return [
+    { x: entryX, z: entryZ, speed: 8 },
+    { x: entryX, z: gateZ, speed: 6 },
+    { x: aisleX, z: gateZ, speed: 5.5 },
+    { x: aisleX, z: alignZ, speed: 4.5 },
+    { x: spot.x, z: spot.z, speed: 2.2 },
+  ];
+}
+
+function buildExitPath(baseX: number, baseZ: number, spot: LotSpot): Array<{ x: number; z: number; speed: number }> {
+  const exitX = baseX + 18;
+  const exitZ = baseZ + 104; // south exit
+  const gateZ = baseZ + 72;
+  const aisleX = spot.aisleX;
+  const alignZ = spot.z + (spot.z < baseZ ? 10 : -10);
+  return [
+    { x: aisleX, z: alignZ, speed: 3.2 },
+    { x: aisleX, z: gateZ, speed: 5.5 },
+    { x: exitX, z: gateZ, speed: 6 },
+    { x: exitX, z: exitZ, speed: 8 },
+  ];
+}
+
+function lerpAngle(a: number, b: number, t: number): number {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
 export class CityTrafficSimulator {
   private lanes = new Map<string, StreetCar[]>();
   private parkingLanes = new Map<number, ParkingLotCar[]>();
@@ -176,6 +239,7 @@ export class CityTrafficSimulator {
   private parkingCars: ParkingLotCar[];
   private signals: TrafficSignalRig[];
   private mats: TrafficMaterials;
+  private lotSpots: Map<number, LotSpot[]> = new Map();
 
   constructor(
     streetCars: StreetCar[],
@@ -204,6 +268,9 @@ export class CityTrafficSimulator {
         this.parkingLanes.set(pc.lotIndex, arr);
       }
       arr.push(pc);
+      if (!this.lotSpots.has(pc.lotIndex)) {
+        this.lotSpots.set(pc.lotIndex, buildLotSpots(pc.baseX, pc.baseZ));
+      }
     }
   }
 
@@ -220,7 +287,6 @@ export class CityTrafficSimulator {
       rig.nsBulbs.green.material = state.ns === 'green' ? sm.greenOn : sm.greenOff;
     }
   }
-
   public updateStreetTraffic(
     elapsed: number,
     dt: number,
@@ -366,65 +432,127 @@ export class CityTrafficSimulator {
     });
   }
 
+
   public updateParkingLotTraffic(
     dt: number,
     trafficLevel: number,
     motionAmp: number,
     isNightOrDusk: boolean,
   ) {
-    const lotSlowdown = THREE.MathUtils.clamp(1.12 - trafficLevel * 0.58, 0.36, 1.0) * motionAmp;
+    const speedScale = THREE.MathUtils.clamp(0.85 + trafficLevel * 0.35, 0.55, 1.25) * Math.max(0.35, motionAmp);
     const stepDt = Math.min(dt, 0.05);
-    const rx = 46;
-    const rz = 28;
-    const minPhaseGap = 0.62;
 
-    this.parkingLanes.forEach((lane) => {
-      const n = lane.length;
-      if (n === 0) return;
-      lane.sort((a, b) => a.phase - b.phase);
+    this.parkingLanes.forEach((lane, lotIndex) => {
+      const spots = this.lotSpots.get(lotIndex) ?? buildLotSpots(lane[0]?.baseX ?? 0, lane[0]?.baseZ ?? 0);
+      // target occupancy based on traffic level (business link): busier night = fuller lot
+      const desiredParked = Math.round(THREE.MathUtils.clamp(1 + trafficLevel * (lane.length - 0.5), 1, lane.length));
 
-      for (let i = 0; i < n; i++) {
-        const pc = lane[i];
-        const lead = lane[(i + 1) % n];
-        let phaseGap = lead.phase - pc.phase;
-        if (phaseGap <= 0) phaseGap += Math.PI * 2;
-
-        let targetAngSpeed = pc.desiredSpeed * lotSlowdown;
-        if (n > 1 && phaseGap < minPhaseGap * 1.65) {
-          const factor = THREE.MathUtils.clamp((phaseGap - minPhaseGap) / (minPhaseGap * 0.65), 0, 1);
-          targetAngSpeed = Math.min(targetAngSpeed, lead.speed * 0.9 + factor * targetAngSpeed);
-        }
-
-        const prev = pc.speed;
-        pc.speed = THREE.MathUtils.damp(pc.speed, targetAngSpeed, 3.8, stepDt);
-        pc.phase = (pc.phase + pc.speed * stepDt) % (Math.PI * 2);
-
-        // Enforce non-overlap along lot oval
-        if (n > 1) {
-          let postGap = lead.phase - pc.phase;
-          if (postGap <= 0) postGap += Math.PI * 2;
-          if (postGap < minPhaseGap) {
-            pc.phase = (lead.phase - minPhaseGap + Math.PI * 2) % (Math.PI * 2);
-            pc.speed = Math.min(pc.speed, lead.speed);
+      for (const pc of lane) {
+        if (pc.state === 'parked') {
+          pc.timer -= stepDt;
+          pc.speed = 0;
+          pc.braking = true;
+          // leave when timer expires, but keep some cars parked to match desired occupancy
+          const parkedCount = lane.filter((c) => c.state === 'parked').length;
+          const shouldLeave = pc.timer <= 0 && (parkedCount > desiredParked || Math.random() < 0.02);
+          if (shouldLeave) {
+            const spot = spots[pc.spotIndex % spots.length];
+            pc.state = 'leaving';
+            pc.waypoints = buildExitPath(pc.baseX, pc.baseZ, spot);
+            pc.wpIndex = 0;
+            pc.timer = 0;
           }
+        } else if (pc.state === 'cooldown') {
+          pc.timer -= stepDt;
+          pc.speed = 0;
+          pc.braking = true;
+          // hide off-map while waiting
+          pc.mesh.position.set(pc.baseX + 18, -10, pc.baseZ + 130);
+          const activeCount = lane.filter((c) => c.state !== 'cooldown').length;
+          const parkedCount = lane.filter((c) => c.state === 'parked' || c.state === 'maneuvering').length;
+          const wantMore = activeCount < lane.length && parkedCount < desiredParked + 1;
+          if (pc.timer <= 0 && wantMore) {
+            // pick a free spot
+            const taken = new Set(lane.filter((c) => c !== pc && c.state !== 'cooldown' && c.state !== 'leaving').map((c) => c.spotIndex));
+            let spotIndex = pc.spotIndex;
+            for (let i = 0; i < spots.length; i++) {
+              const cand = (pc.spotIndex + i + 1) % spots.length;
+              if (!taken.has(cand)) { spotIndex = cand; break; }
+            }
+            pc.spotIndex = spotIndex;
+            const spot = spots[spotIndex % spots.length];
+            pc.state = 'entering';
+            pc.waypoints = buildEntryPath(pc.baseX, pc.baseZ, spot);
+            pc.wpIndex = 0;
+            pc.mesh.position.set(pc.waypoints[0].x, 0.14, pc.waypoints[0].z);
+            pc.heading = Math.atan2(
+              pc.waypoints[1].x - pc.waypoints[0].x,
+              pc.waypoints[1].z - pc.waypoints[0].z,
+            );
+          }
+        } else {
+          // entering / maneuvering / leaving -> follow waypoints
+          const wp = pc.waypoints[pc.wpIndex];
+          if (!wp) {
+            if (pc.state === 'leaving') {
+              pc.state = 'cooldown';
+              pc.timer = 6 + Math.random() * 18 / Math.max(0.4, trafficLevel);
+              pc.mesh.position.set(pc.baseX + 18, -10, pc.baseZ + 130);
+            } else {
+              // arrived at spot
+              pc.state = 'parked';
+              const spot = spots[pc.spotIndex % spots.length];
+              pc.mesh.position.set(spot.x, 0.14, spot.z);
+              pc.heading = spot.face;
+              pc.mesh.rotation.y = pc.heading;
+              pc.timer = pc.dwellMin + Math.random() * (pc.dwellMax - pc.dwellMin);
+              pc.braking = true;
+              pc.speed = 0;
+            }
+            continue;
+          }
+
+          const dx = wp.x - pc.mesh.position.x;
+          const dz = wp.z - pc.mesh.position.z;
+          const dist = Math.hypot(dx, dz);
+          const targetSpeed = wp.speed * speedScale;
+          const prev = pc.speed;
+
+          if (dist < 1.4) {
+            pc.wpIndex += 1;
+            // snap small overshoot
+            pc.mesh.position.x = wp.x;
+            pc.mesh.position.z = wp.z;
+          } else {
+            const desiredHeading = Math.atan2(dx, dz);
+            pc.heading = lerpAngle(pc.heading, desiredHeading, Math.min(1, stepDt * 3.2));
+            // slow down when turning sharply or approaching waypoint
+            const turnSlow = 1 - Math.min(0.55, Math.abs(desiredHeading - pc.heading) * 0.25);
+            const approachSlow = Math.min(1, dist / 10);
+            const accel = targetSpeed > pc.speed ? 2.8 : 4.0;
+            pc.speed = THREE.MathUtils.damp(pc.speed, targetSpeed * turnSlow * Math.max(0.25, approachSlow), accel, stepDt);
+            const step = Math.min(dist, pc.speed * stepDt);
+            pc.mesh.position.x += Math.sin(pc.heading) * step;
+            pc.mesh.position.z += Math.cos(pc.heading) * step;
+            pc.mesh.rotation.y = pc.heading;
+          }
+
+          pc.braking = pc.speed < 0.25 || pc.speed - prev < -0.02;
         }
 
-        const t = pc.phase;
-        pc.mesh.position.x = pc.baseX + Math.cos(t) * rx;
-        pc.mesh.position.z = pc.baseZ + Math.sin(t) * rz;
-        pc.mesh.rotation.y = Math.atan2(-Math.cos(t) * rz, -Math.sin(t) * rx);
-
-        pc.braking = pc.speed < 0.1 || pc.speed - prev < -0.015;
+        // brake lights / headlights
         const tlMesh = pc.mesh.userData.taillightMesh as THREE.Mesh | undefined;
-        if (tlMesh) {
-          tlMesh.material = pc.braking ? this.mats.taillightBrakeMat : this.mats.taillightIdleMat;
-        }
+        if (tlMesh) tlMesh.material = (pc.braking || pc.state === 'parked') ? this.mats.taillightBrakeMat : this.mats.taillightIdleMat;
         const beam = pc.mesh.userData.headlightBeam as THREE.Mesh | undefined;
-        if (beam) {
-          beam.visible = isNightOrDusk;
-        }
+        if (beam) beam.visible = isNightOrDusk && pc.state !== 'parked' && pc.state !== 'cooldown';
       }
     });
+  }
+
+  public getParkingOccupancy(): { parked: number; total: number; pct: number } {
+    const total = this.parkingCars.length;
+    const parked = this.parkingCars.filter((c) => c.state === 'parked' || c.state === 'maneuvering').length;
+    return { parked, total, pct: total > 0 ? parked / total : 0 };
   }
 
   public getStreetCars(): readonly StreetCar[] {
