@@ -268,6 +268,7 @@ export class VictoryFieldEngine {
   private replayElapsed = 0;
   private replayDuration = 3.2;
   private replaySavedPreset: CameraPresetId = 'aerial';
+  private replayShot = -1;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -1136,6 +1137,7 @@ export class VictoryFieldEngine {
     this.replayElapsed = 0;
     this.replayDuration = Math.max(2.6, this.lastReplayPath.length * 0.045);
     this.replaySavedPreset = this.activePreset;
+    this.replayShot = -1;
     this.camTransitioning = false;
     this.userManualHold = false;
     this.audio.playReplayStinger();
@@ -3303,7 +3305,9 @@ export class VictoryFieldEngine {
 
     if (this.replayActive && this.lastReplayPath.length >= 2) {
       this.replayElapsed += dt;
-      const frac = Math.min(1, this.replayElapsed / this.replayDuration);
+      const rawFrac = Math.min(1, this.replayElapsed / this.replayDuration);
+      // Slow-mo ramp: ease in at contact and out at the landing for a broadcast feel
+      const frac = rawFrac * rawFrac * (3 - 2 * rawFrac);
       const idx = Math.min(
         this.lastReplayPath.length - 1,
         Math.floor(frac * (this.lastReplayPath.length - 1)),
@@ -3324,15 +3328,56 @@ export class VictoryFieldEngine {
       }
       attr.needsUpdate = true;
 
-      // Dramatic sweeping replay camera
-      this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, rp.x, 5, dt);
-      this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, Math.max(4, rp.y * 0.75), 5, dt);
-      this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, rp.z, 5, dt);
-      this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, rp.x * 0.55 + 32, 3, dt);
-      this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, Math.max(18, rp.y * 0.5 + 14), 3, dt);
-      this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, rp.z + 52, 3, dt);
+      // Broadcast replay director: three shots with hard cuts between them.
+      // 1) low launch angle from behind the plate, 2) side tracking shot,
+      // 3) wide high beauty shot settling on the landing spot.
+      const rpStart = this.lastReplayPath[0];
+      const rpEnd = this.lastReplayPath[this.lastReplayPath.length - 1];
+      const shot = rawFrac < 0.28 ? 0 : rawFrac < 0.68 ? 1 : 2;
+      let camX: number;
+      let camY: number;
+      let camZ: number;
+      let tgtX: number;
+      let tgtY: number;
+      let tgtZ: number;
+      if (shot === 0) {
+        camX = rpStart.x + 7;
+        camY = 3.4;
+        camZ = rpStart.z + 12;
+        tgtX = rp.x;
+        tgtY = Math.max(1.5, rp.y);
+        tgtZ = rp.z;
+      } else if (shot === 1) {
+        camX = rp.x - 24;
+        camY = Math.max(9, rp.y * 0.9 + 2);
+        camZ = rp.z + 16;
+        tgtX = rp.x;
+        tgtY = rp.y;
+        tgtZ = rp.z;
+      } else {
+        camX = rpEnd.x + 18;
+        camY = 32;
+        camZ = rpEnd.z + 42;
+        tgtX = rpEnd.x;
+        tgtY = 3;
+        tgtZ = rpEnd.z;
+      }
+      if (shot !== this.replayShot) {
+        // Hard cut: snap the camera to the new shot's pose
+        this.replayShot = shot;
+        this.camera.position.set(camX, camY, camZ);
+        this.controls.target.set(tgtX, tgtY, tgtZ);
+      } else {
+        const k = 6;
+        this.camera.position.x = THREE.MathUtils.damp(this.camera.position.x, camX, k, dt);
+        this.camera.position.y = THREE.MathUtils.damp(this.camera.position.y, camY, k, dt);
+        this.camera.position.z = THREE.MathUtils.damp(this.camera.position.z, camZ, k, dt);
+        this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, tgtX, k, dt);
+        this.controls.target.y = THREE.MathUtils.damp(this.controls.target.y, tgtY, k, dt);
+        this.controls.target.z = THREE.MathUtils.damp(this.controls.target.z, tgtZ, k, dt);
+      }
 
-      if (frac >= 1) {
+      if (rawFrac >= 1) {
         this.stopInstantReplay();
       }
     } else {

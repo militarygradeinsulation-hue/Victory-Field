@@ -2067,6 +2067,23 @@ export default function App() {
         />
       )}
 
+      {/* Cinema letterbox bars while the replay director is running */}
+      {replayState.active && (
+        <div className="pointer-events-none fixed inset-0 z-40" aria-hidden="true">
+          <div className="absolute inset-x-0 top-0 h-[8vh] bg-black" />
+          <div className="absolute inset-x-0 bottom-0 h-[8vh] bg-black" />
+          <div className="absolute left-4 top-[calc(8vh+0.75rem)] flex items-center gap-2">
+            <span className="flex h-2 w-2 animate-pulse rounded-full bg-[#b51e2e]" />
+            <span
+              className="text-[11px] font-bold uppercase tracking-[0.18em] text-white/85"
+              style={{ fontFamily: 'var(--font-display)' }}
+            >
+              Replay
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Interactive Google Maps Neighborhood Panel */}
       <NeighborhoodMapPanel
         open={mapOpen}
