@@ -350,7 +350,9 @@ export function KidsGameHud({
             <div className="mt-1 flex items-center justify-between gap-2 text-[11px] leading-none">
               <span className="text-slate-200 truncate">{state.lastBanner}</span>
               {state.phase === 'pitching' && (
-                <span className="font-mono shrink-0" style={{ color: state.pitchInfo?.revealed ? state.pitchInfo.color : '#7dd3fc' }}>{state.pitchInfo?.revealed ? `${state.pitchInfo.type} ${state.pitchInfo.mph}` : 'reading…'}</span>
+                <span className="font-mono shrink-0 text-[11px] font-bold tracking-wide" style={{ color: state.pitchInfo?.revealed ? state.pitchInfo.color : '#7dd3fc' }}>
+                  {state.pitchInfo?.revealed ? `${state.pitchInfo.mph} MPH · ${state.pitchInfo.type.toUpperCase()}` : 'READING PITCH...'}
+                </span>
               )}
               {state.phase === 'result' && state.lastDistanceFt > 0 && (
                 <span className="font-mono text-[#fbbf24] shrink-0">{state.lastDistanceFt} ft</span>
@@ -373,19 +375,18 @@ export function KidsGameHud({
                 PITCH
               </button>
             )}
-            {state.phase === 'pitching' && (
-              <button
-                onClick={onSwing}
-                className="rounded-lg bg-[#b51e2e] px-4 py-2 text-sm font-bold tracking-wide text-white hover:bg-[#cf2538] active:bg-[#cf2538] transition-colors whitespace-nowrap cursor-pointer"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                SWING
-              </button>
-            )}
             {state.phase === 'result' && (
               <div className="flex items-center gap-2 px-1 py-1">
                 {swingGrade && (
-                  <span className={`rounded px-2 py-1 text-[10px] font-black tracking-wider ${swingGrade === 'PERFECT' ? 'bg-amber-400 text-slate-950' : swingGrade === 'GOOD' ? 'bg-emerald-400/20 text-emerald-200 border border-emerald-400/30' : 'bg-white/10 text-slate-200 border border-white/10'}`}>
+                  <span
+                    className={`rounded px-2 py-1 text-[10px] font-black tracking-wider ${
+                      swingGrade === 'PERFECT'
+                        ? 'bg-amber-400 text-slate-950'
+                        : swingGrade === 'GOOD'
+                          ? 'bg-emerald-400/20 text-emerald-200 border border-emerald-400/30'
+                          : 'bg-white/10 text-slate-200 border border-white/10'
+                    }`}
+                  >
                     {swingGrade}
                   </span>
                 )}
