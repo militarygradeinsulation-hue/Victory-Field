@@ -176,6 +176,7 @@ export default function App() {
   const [voiceOn, setVoiceOn] = useState<boolean>(false);
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
+  const [mobileView, setMobileView] = useState<boolean>(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
   const [showDimensions, setShowDimensions] = useState<boolean>(false);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [quality, setQuality] = useState<'sharp' | 'fast'>('sharp');
@@ -1641,7 +1642,7 @@ export default function App() {
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
   return (
-    <main className="relative h-[100dvh] w-full overflow-hidden bg-[#0b111a]">
+    <main className={`relative h-[100dvh] w-full overflow-hidden bg-[#0b111a] ${mobileView ? 'vf-mobile-view' : ''}`}>
       {/* Case A Demo Key Quota Banner (only appears if Maps quota/auth limit fires) */}
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
@@ -1662,6 +1663,21 @@ export default function App() {
 
       {/* Isolated WebGL Canvas Container */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full touch-none" />
+
+      {/* Quick mobile/simple view toggle */}
+      <button
+        type="button"
+        onClick={() => setMobileView((v) => {
+          const next = !v;
+          if (next) { setDockCollapsed(true); setOwnerOpen(false); }
+          return next;
+        })}
+        className="pointer-events-auto absolute right-3 top-16 z-30 rounded-full border border-white/15 bg-[#0b1526]/80 px-3 py-2 text-[11px] font-semibold text-white/85 shadow-lg backdrop-blur hover:bg-[#13223b] sm:top-20"
+        aria-pressed={mobileView}
+        title={mobileView ? 'Switch to full view' : 'Switch to mobile/simple view'}
+      >
+        {mobileView ? 'Full View' : 'Mobile View'}
+      </button>
 
       {/* Seamless 60fps 2D Broadcast Ballpark fallback when WebGL is blocked or lost */}
       {webglError && (

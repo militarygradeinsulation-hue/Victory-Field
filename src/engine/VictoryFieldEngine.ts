@@ -115,6 +115,7 @@ export class VictoryFieldEngine {
   private stadium!: StadiumBuildResult;
   private venues!: VenueBuildResult;
   private skyline!: SkylineBuildResult;
+  private airTraffic: { blimp: THREE.Group; heli: THREE.Group; heliRotor: THREE.Object3D; heliBlade2: THREE.Object3D } | null = null;
   private park!: TrueScaleParkResult;
   private actors!: ActorsBuildResult;
 
@@ -347,10 +348,10 @@ export class VictoryFieldEngine {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = !this.isSoftwareGl;
     this.controls.dampingFactor = 0.06;
-    this.controls.minDistance = 18;
+    this.controls.minDistance = 10;
     this.controls.maxDistance = 1400;
     this.controls.minPolarAngle = Math.PI * 0.12;
-    this.controls.maxPolarAngle = Math.PI * 0.455;
+    this.controls.maxPolarAngle = Math.PI * 0.478;
     this.controls.maxTargetRadius = 900;
     this.controls.target.set(...startPreset.target);
     this.controls.update();
@@ -411,6 +412,66 @@ export class VictoryFieldEngine {
       this.venues.group,
       this.actors.group,
     );
+
+    // Ambient city air traffic (blimp + helicopter) for a living skyline.
+    const air = new THREE.Group();
+    air.name = 'AmbientAirTraffic';
+    const blimp = new THREE.Group();
+    const blimpMat = new THREE.MeshStandardMaterial({ color: 0xf3efe6, roughness: 0.45, metalness: 0.05 });
+    const blimpAccent = new THREE.MeshStandardMaterial({ color: 0xb51e2e, roughness: 0.5, metalness: 0.1 });
+    const blimpBody = new THREE.Mesh(new THREE.SphereGeometry(26, 18, 14), blimpMat);
+    blimpBody.scale.set(2.6, 1, 1);
+    blimp.add(blimpBody);
+    const blimpTail = new THREE.Mesh(new THREE.ConeGeometry(8, 20, 12), blimpMat);
+    blimpTail.rotation.z = Math.PI / 2;
+    blimpTail.position.set(-58, 0, 0);
+    blimp.add(blimpTail);
+    const finGeo = new THREE.BoxGeometry(10, 10, 1.2);
+    const finTop = new THREE.Mesh(finGeo, blimpAccent); finTop.position.set(-58, 8, 0); blimp.add(finTop);
+    const finBot = new THREE.Mesh(finGeo, blimpAccent); finBot.position.set(-58, -8, 0); blimp.add(finBot);
+    const finSide = new THREE.Mesh(new THREE.BoxGeometry(10, 1.2, 10), blimpAccent); finSide.position.set(-58, 0, 6); blimp.add(finSide);
+    const gondola = new THREE.Mesh(new THREE.BoxGeometry(12, 4, 5), new THREE.MeshStandardMaterial({ color: 0x2a3442, roughness: 0.7 }));
+    gondola.position.set(-6, -18, 0);
+    blimp.add(gondola);
+    const blimpSign = new THREE.Mesh(new THREE.PlaneGeometry(42, 8), new THREE.MeshBasicMaterial({ color: 0x163a5a, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
+    blimpSign.position.set(8, -2, 26.2);
+    blimp.add(blimpSign);
+    const blimpSign2 = blimpSign.clone(); blimpSign2.position.set(8, -2, -26.2); blimpSign2.rotation.y = Math.PI; blimp.add(blimpSign2);
+    blimp.position.set(-650, 320, -250);
+    air.add(blimp);
+
+    const heli = new THREE.Group();
+    const heliBodyMat = new THREE.MeshStandardMaterial({ color: 0xe7ebef, roughness: 0.35, metalness: 0.2 });
+    const heliDark = new THREE.MeshStandardMaterial({ color: 0x2b3440, roughness: 0.6, metalness: 0.2 });
+    const heliBody = new THREE.Mesh(new THREE.BoxGeometry(18, 8, 8), heliBodyMat);
+    heliBody.position.y = 2;
+    heli.add(heliBody);
+    const heliNose = new THREE.Mesh(new THREE.BoxGeometry(8, 6, 6), heliBodyMat);
+    heliNose.position.set(12, 1.5, 0);
+    heli.add(heliNose);
+    const heliTail = new THREE.Mesh(new THREE.BoxGeometry(22, 3, 3), heliBodyMat);
+    heliTail.position.set(-18, 3.5, 0);
+    heli.add(heliTail);
+    const heliSkidGeo = new THREE.BoxGeometry(20, 0.8, 1);
+    const skidL = new THREE.Mesh(heliSkidGeo, heliDark); skidL.position.set(2, -3.5, 4); heli.add(skidL);
+    const skidR = new THREE.Mesh(heliSkidGeo, heliDark); skidR.position.set(2, -3.5, -4); heli.add(skidR);
+    const rotorMast = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, 4, 8), heliDark);
+    rotorMast.position.set(0, 8, 0);
+    heli.add(rotorMast);
+    const heliRotor = new THREE.Group();
+    heliRotor.position.set(0, 10, 0);
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(52, 0.25, 2.2), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
+    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.25, 52), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
+    heliRotor.add(blade1); heliRotor.add(blade2);
+    heli.add(heliRotor);
+    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 7, 1.2), heliDark);
+    tailRotor.position.set(-28, 4.5, 1.8);
+    heli.add(tailRotor);
+    heli.position.set(500, 220, 300);
+    air.add(heli);
+
+    this.scene.add(air);
+    this.airTraffic = { blimp, heli, heliRotor, heliBlade2: tailRotor };
 
     // Subtle crisp 3D strike-zone frame visible only in batting mode
     const szPts = [
@@ -2862,6 +2923,28 @@ export class VictoryFieldEngine {
       if (cg.position.x > 1650) cg.position.x = -1650;
     });
 
+    // Ambient air traffic: blimp loop + helicopter pass.
+    if (this.airTraffic) {
+      const t = this.elapsed;
+      const blimp = this.airTraffic.blimp;
+      blimp.position.x = -900 + ((t * 12) % 2200);
+      blimp.position.z = -260 + Math.sin(t * 0.08) * 70;
+      blimp.position.y = 320 + Math.sin(t * 0.18) * 8;
+      blimp.rotation.y = 0;
+
+      const heli = this.airTraffic.heli;
+      const heliPhase = (t * 0.06) % (Math.PI * 2);
+      const heliR = 720;
+      heli.position.x = Math.cos(heliPhase) * heliR;
+      heli.position.z = Math.sin(heliPhase) * heliR * 0.55 - 120;
+      heli.position.y = 210 + Math.sin(t * 0.9) * 6;
+      heli.rotation.y = -heliPhase + Math.PI / 2;
+      this.airTraffic.heliRotor.rotation.y += dt * 18;
+      this.airTraffic.heliBlade2.rotation.x += dt * 22;
+      const heliVisible = Math.sin(t * 0.04) > -0.35; // comes/goes periodically
+      heli.visible = heliVisible;
+    }
+
     // Animate Rain streaks
     if (this.rainLines.visible) {
       const fall = this.weather === 'storm' ? 280 : 195;
@@ -3130,19 +3213,11 @@ export class VictoryFieldEngine {
 
     this.controls.update();
 
-    // Keep camera and target above field/ground so the view never slips under the stadium.
-    const minCamY = 6;
-    const minTargetY = 0.5;
-    if (this.camera.position.y < minCamY) {
-      const dy = minCamY - this.camera.position.y;
-      this.camera.position.y = minCamY;
-      this.controls.target.y += dy;
-    }
-    if (this.controls.target.y < minTargetY) {
-      const dy = minTargetY - this.controls.target.y;
-      this.controls.target.y = minTargetY;
-      this.camera.position.y += dy;
-    }
+    // Keep camera at/above ground level, but never below the surface.
+    const minCamY = 1.6;
+    const minTargetY = 0.2;
+    if (this.camera.position.y < minCamY) this.camera.position.y = minCamY;
+    if (this.controls.target.y < minTargetY) this.controls.target.y = minTargetY;
   }
 
   private afterDraw(cb: () => void) {
