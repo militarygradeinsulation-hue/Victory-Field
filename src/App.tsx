@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatedIntroSplash } from './components/AnimatedIntroSplash';
 import { BottomDock } from './components/BottomDock';
 import { BroadcastTicker } from './components/BroadcastTicker';
@@ -56,7 +56,7 @@ import {
   type VoiceEngineStatus,
   type VoiceStylePreset,
 } from './engine/commentator';
-import { BALLPARK_PLAYLIST } from './engine/musicDirector';
+import { BALLPARK_PLAYLIST, BallparkSfx } from './engine/musicDirector';
 import type {
   ChallengeItem,
   FranchiseState,
@@ -99,7 +99,7 @@ const INITIAL_GAME: GameSnapshot = {
   strikes: 2,
   outs: 1,
   bases: [true, false, false],
-  lastCall: 'Play Ball — Bottom of the 6th at Victory Field',
+  lastCall: 'Play Ball â€" Bottom of the 6th at Victory Field',
   pitchCount: 74,
   crowdMood: 'Energized',
 };
@@ -219,6 +219,8 @@ export default function App() {
     stylePreset: 'Warm Broadcaster',
   });
   const commentatorRef = useRef<BallparkCommentator | null>(null);
+  const sfxRef = useRef<BallparkSfx | null>(null);
+  if (!sfxRef.current) sfxRef.current = new BallparkSfx();
   const lastCrisisAtRef = useRef<number>(Date.now());
   const recentCrisisKindsRef = useRef<LiveOpsCrisisKind[]>([]);
   const lastWeatherShiftRef = useRef<number>(Date.now());
@@ -521,7 +523,7 @@ export default function App() {
     showToast(
       isNewSellout
         ? `SELLOUT! ${summary.ticketsSold.toLocaleString()} fans packed Victory Field!`
-        : `Day ${summary.day}: ${summary.ticketsSold.toLocaleString()} fans (${summary.fillPct}%) · Net ${formatMoney(summary.net)}`,
+        : `Day ${summary.day}: ${summary.ticketsSold.toLocaleString()} fans (${summary.fillPct}%) Â| Net ${formatMoney(summary.net)}`,
     );
 
     const nextScn = pickNextScenario(next);
@@ -651,7 +653,7 @@ export default function App() {
             happened: 'Wait times climbed, fan buzz dipped -2, and mascot energy slipped -4 while active revenue leaked.',
             alternativeLabel: `Quick Response (-${formatMoney(prev.quickCost)})`,
             wouldHaveHappened: 'Would have cleared the bottleneck early, protected fan buzz (+2), and stopped the bleed sooner.',
-            businessLesson: 'In live venue operations, delayed fixes compound — small upfront response costs beat lingering brand damage.',
+            businessLesson: 'In live venue operations, delayed fixes compound â€" small upfront response costs beat lingering brand damage.',
             cashDelta: 0,
             buzzDelta: -2,
             boardDelta: -3,
@@ -689,6 +691,7 @@ export default function App() {
         },
         onHomeRunHit: () => {
           setCelebrationPulse((p) => p + 1);
+      sfxRef.current?.play('homerun');
           bumpChallenge('chal-first-hr', 1);
         },
         onContextLost: () => {
@@ -931,7 +934,7 @@ export default function App() {
         cash: prev.cash - evt.cost,
         buzz: Math.min(100, prev.buzz + Math.round(evt.buzzBoost * 0.5)),
         pendingEventId: evt.id,
-        news: [`Booked ${evt.name} — fans are buzzing!`, ...prev.news].slice(0, 6),
+        news: [`Booked ${evt.name} â€" fans are buzzing!`, ...prev.news].slice(0, 6),
       };
     });
   };
@@ -992,7 +995,7 @@ export default function App() {
       happened: `Cash surged +${formatMoney(inv.investment)} and reputation grew +4, bringing equity sold to ${next.equitySoldPct}%.`,
       alternativeLabel: 'Self-fund through operations',
       wouldHaveHappened: 'Would have preserved 100% of current ownership stake, though major upgrades and entertainers would take longer.',
-      businessLesson: 'Raising capital accelerates growth, but dilution reduces long-term control — invest raised cash in high-ROI assets.',
+      businessLesson: 'Raising capital accelerates growth, but dilution reduces long-term control â€" invest raised cash in high-ROI assets.',
       cashDelta: inv.investment,
       buzzDelta: 0,
       boardDelta: 3,
@@ -1276,7 +1279,7 @@ export default function App() {
         happened: `Set Opening Day ticket price to $${mandate.ticketPrice}, shifting cash ${formatMoney(mandate.cashDelta)}, buzz ${mandate.buzzDelta >= 0 ? '+' : ''}${mandate.buzzDelta}, and projected seat fill to ${next.fillPct}%.`,
         alternativeLabel: 'Hold conservative baseline pricing',
         wouldHaveHappened: 'Would have kept initial cash reserve flat without the early buzz swing or ticket-volume strategy.',
-        businessLesson: 'Your opening mandate signals positioning to fans and investors — volume drives concessions while premium pricing boosts margin.',
+        businessLesson: 'Your opening mandate signals positioning to fans and investors â€" volume drives concessions while premium pricing boosts margin.',
         cashDelta: mandate.cashDelta,
         buzzDelta: mandate.buzzDelta,
         boardDelta: mandate.repDelta,
@@ -1286,7 +1289,7 @@ export default function App() {
     engineRef.current?.setAttendanceFill(next.fillPct / 100);
     engineRef.current?.triggerEventCelebration(mandate.effect);
     if (mandate.effect === 'fireworks') setHourOfDay(21.2);
-    showToast(isReplay ? 'Back at the Owner’s Desk!' : mandate.newsLine);
+    showToast(isReplay ? 'Back at the Ownerâ€™s Desk!' : mandate.newsLine);
   };
 
   const handleSkipIntro = () => {
@@ -1480,7 +1483,7 @@ export default function App() {
       engineRef.current?.celebrateWithRowdie();
       showToast('Firing up Rowdie to boost crowd energy!');
     } else {
-      showToast(`Watching ${issue.label} — ${issue.detail}`);
+      showToast(`Watching ${issue.label} â€" ${issue.detail}`);
     }
   };
 
@@ -1572,14 +1575,14 @@ export default function App() {
       happened: `Agent walked away because total value (${formatMoney(effectiveOffer)}) fell below their market floor.`,
       alternativeLabel: `Offer ~${formatMoney(Math.round(act.floorFee))} value`,
       wouldHaveHappened: `Would have booked a ${act.popularity}/100 popularity draw (+${act.seatsPull.toLocaleString()} seat potential).`,
-      businessLesson: 'Anchoring too far below an entertainer’s floor risks losing the headliner against competing Indianapolis events.',
+      businessLesson: 'Anchoring too far below an entertainerâ€™s floor risks losing the headliner against competing Indianapolis events.',
       cashDelta: 0,
       buzzDelta: 0,
       boardDelta: -1,
     });
     return {
       status: 'rejected',
-      message: `${act.name}'s agent declined — total package was too far below their market floor (${formatMoney(act.floorFee)}).`,
+      message: `${act.name}'s agent declined â€" total package was too far below their market floor (${formatMoney(act.floorFee)}).`,
     };
   };
 
@@ -2107,7 +2110,7 @@ export default function App() {
           onChangePlaySpeed={handleChangeSpeed}
           onTriggerHomeRun={() => {
             engineRef.current?.triggerAction('homerun');
-            showToast('High pitch coming — watch for the swing!');
+            showToast('High pitch coming â€" watch for the swing!');
           }}
           onTriggerSingle={() => {
             engineRef.current?.triggerAction('single');
@@ -2176,3 +2179,4 @@ export default function App() {
     </main>
   );
 }
+

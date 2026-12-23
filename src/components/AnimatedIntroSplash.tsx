@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+﻿import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { BookOpen, Play, Upload, Volume2, VolumeX } from 'lucide-react';
 import { IndyOriginalCrest } from './SvgAssets';
 import {
@@ -538,7 +538,7 @@ export function AnimatedIntroSplash({
       <div className="pointer-events-none absolute inset-x-6 top-6 flex items-center justify-between text-[11px] font-medium tracking-[0.2em] text-white/60 uppercase sm:inset-x-10 sm:top-8">
         <span className="flex items-center gap-2">
           <span className="h-1.5 w-1.5 rounded-full bg-[#b51e2e]" />
-          501 W. Maryland St. · Downtown Indy
+          501 W. Maryland St. Â| Downtown Indy
         </span>
         <span className="hidden sm:inline font-mono text-amber-200/75">
           Est. 1902
@@ -705,7 +705,7 @@ export function AnimatedIntroSplash({
       {/* Bottom Left Creator Credit */}
       <div className="pointer-events-auto absolute bottom-5 left-6 z-10 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-white/70 sm:bottom-7 sm:left-10 lg:left-16">
         <span>Built by Joseph Toney</span>
-        <span aria-hidden="true" className="text-white/30">·</span>
+        <span aria-hidden="true" className="text-white/30">Â|</span>
         <a
           href="https://www.linkedin.com/in/thejosephtoney"
           target="_blank"
@@ -714,7 +714,7 @@ export function AnimatedIntroSplash({
         >
           linkedin.com/in/thejosephtoney
         </a>
-        <span aria-hidden="true" className="text-white/30">·</span>
+        <span aria-hidden="true" className="text-white/30">Â|</span>
         <a
           href="https://businessforensics.tech"
           target="_blank"
@@ -739,3 +739,4 @@ export function AnimatedIntroSplash({
     </div>
   );
 }
+

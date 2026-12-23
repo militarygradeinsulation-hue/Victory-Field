@@ -335,3 +335,106 @@ export class BallparkMusicDirector {
     this.decks = [null, null];
   }
 }
+
+/**
+ * Procedural cinematic stingers/sfx for big moments (no external assets).
+ * Uses WebAudio so it works offline and layers on top of the music director.
+ */
+export class BallparkSfx {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private enabled = true;
+
+  private ensure() {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctx) return null;
+      this.ctx = new Ctx();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.55;
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => {});
+    return this.ctx;
+  }
+
+  public setEnabled(on: boolean) { this.enabled = on; }
+
+  private tone(freq: number, t: number, dur: number, type: OscillatorType, gain: number, slideTo?: number) {
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, t);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), t + dur);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(g); g.connect(this.master);
+    osc.start(t); osc.stop(t + dur + 0.05);
+  }
+
+  private noise(t: number, dur: number, gain: number, hp = 800, lp = 6000) {
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = ctx.createBufferSource(); src.buffer = buf;
+    const g = ctx.createGain();
+    const hpf = ctx.createBiquadFilter(); hpf.type = 'highpass'; hpf.frequency.value = hp;
+    const lpf = ctx.createBiquadFilter(); lpf.type = 'lowpass'; lpf.frequency.value = lp;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(hpf); hpf.connect(lpf); lpf.connect(g); g.connect(this.master);
+    src.start(t); src.stop(t + dur + 0.02);
+  }
+
+  public play(name: 'homerun' | 'hit' | 'win' | 'loss' | 'click' | 'purchase' | 'milestone' | 'swing' | 'crowd') {
+    if (!this.enabled) return;
+    const ctx = this.ensure();
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.01;
+    switch (name) {
+      case 'homerun':
+        this.noise(t, 0.9, 0.18, 600, 5000);
+        [392, 523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, t + i * 0.08, 0.35, 'sawtooth', 0.05, f * 1.01));
+        [783.99, 1046.5].forEach((f, i) => this.tone(f, t + 0.45 + i * 0.06, 0.5, 'triangle', 0.06));
+        break;
+      case 'hit':
+        this.noise(t, 0.12, 0.22, 1200, 7000);
+        this.tone(180, t, 0.12, 'triangle', 0.08, 90);
+        this.tone(880, t + 0.01, 0.18, 'sine', 0.04);
+        break;
+      case 'win':
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => this.tone(f, t + i * 0.12, 0.5, 'triangle', 0.06));
+        [261.63, 329.63, 392].forEach((f) => this.tone(f, t, 0.8, 'sine', 0.025));
+        this.noise(t + 0.1, 0.6, 0.06, 1200, 6000);
+        break;
+      case 'loss':
+        [392, 349.23, 311.13, 261.63].forEach((f, i) => this.tone(f, t + i * 0.16, 0.45, 'triangle', 0.04));
+        break;
+      case 'click':
+        this.tone(1200, t, 0.04, 'sine', 0.03, 700);
+        break;
+      case 'purchase':
+        [660, 990].forEach((f, i) => this.tone(f, t + i * 0.07, 0.16, 'sine', 0.05));
+        break;
+      case 'milestone':
+        [440, 554.37, 659.25, 880].forEach((f, i) => this.tone(f, t + i * 0.09, 0.28, 'triangle', 0.05));
+        break;
+      case 'swing':
+        this.noise(t, 0.08, 0.14, 900, 5000);
+        this.tone(140, t, 0.08, 'sawtooth', 0.04, 70);
+        break;
+      case 'crowd':
+        this.noise(t, 1.4, 0.12, 300, 2500);
+        this.noise(t + 0.1, 1.1, 0.08, 800, 4000);
+        break;
+    }
+  }
+}

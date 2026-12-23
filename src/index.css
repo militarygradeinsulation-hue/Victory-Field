@@ -1,4 +1,4 @@
-@import "tailwindcss";
+﻿@import "tailwindcss";
 
 @theme {
   --font-display: "Barlow Condensed", sans-serif;
@@ -8,6 +8,9 @@
   --color-indy-green: #164030;
   --color-indy-navy: #142238;
   --color-indy-gold: #d4a34b;
+  --color-brick: #8f2f2a;
+  --color-cream: #f3efe6;
+  --color-skyline: #7fb6ff;
 }
 
 @layer base {
@@ -21,7 +24,20 @@
     overflow: hidden;
     overscroll-behavior: none;
     font-family: var(--font-sans);
-    background-color: #0b111a;
+    background-color: #070d16;
+    color: #e8edf4;
+  }
+
+  body {
+    background-image:
+      radial-gradient(1200px 700px at 72% -10%, rgba(212, 163, 75, 0.10), transparent 60%),
+      radial-gradient(900px 500px at 15% 110%, rgba(181, 30, 46, 0.10), transparent 62%),
+      linear-gradient(180deg, #0a121c 0%, #070d16 100%);
+  }
+
+  ::selection {
+    background: rgba(212, 163, 75, 0.32);
+    color: #fff8e8;
   }
 }
 
@@ -30,8 +46,8 @@ input[type="range"].vf-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(212,163,75,0.75), rgba(255,255,255,0.18));
   outline: none;
   cursor: pointer;
 }
@@ -44,12 +60,14 @@ input[type="range"].vf-slider::-webkit-slider-thumb {
   border-radius: 50%;
   background: #f8fafc;
   border: 2px solid #b51e2e;
+  box-shadow: 0 0 0 3px rgba(181,30,46,0.12);
   cursor: pointer;
-  transition: transform 0.15s ease;
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
 }
 
 input[type="range"].vf-slider::-webkit-slider-thumb:hover {
   transform: scale(1.15);
+  box-shadow: 0 0 0 5px rgba(212,163,75,0.16);
 }
 
 input[type="range"].vf-slider::-moz-range-thumb {
@@ -83,6 +101,51 @@ input[type="range"].vf-slider::-moz-range-thumb {
 }
 .no-scrollbar::-webkit-scrollbar {
   display: none;
+}
+
+/* Cinematic film grain overlay (pure CSS, no image) */
+.vf-film-grain::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.055;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+}
+
+.vf-vignette::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 85% 75% at 50% 45%, rgba(0,0,0,0) 0%, rgba(0,0,0,0.08) 55%, rgba(0,0,0,0.42) 100%),
+    linear-gradient(180deg, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0) 18%, rgba(0,0,0,0) 72%, rgba(0,0,0,0.45) 100%);
+}
+
+/* Premium glass panel */
+.vf-glass {
+  background: linear-gradient(180deg, rgba(18, 28, 42, 0.82) 0%, rgba(10, 17, 28, 0.88) 100%);
+  border: 1px solid rgba(255,255,255,0.10);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.06) inset,
+    0 18px 40px rgba(0,0,0,0.35),
+    0 2px 6px rgba(0,0,0,0.2);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+}
+
+.vf-glass-warm {
+  background: linear-gradient(180deg, rgba(26, 22, 18, 0.78) 0%, rgba(11, 17, 26, 0.90) 100%);
+  border: 1px solid rgba(212, 163, 75, 0.22);
+  box-shadow:
+    0 1px 0 rgba(255, 220, 150, 0.08) inset,
+    0 20px 50px rgba(0,0,0,0.42),
+    0 0 0 1px rgba(212,163,75,0.06);
+  backdrop-filter: blur(16px) saturate(1.05);
+  -webkit-backdrop-filter: blur(16px) saturate(1.05);
 }
 
 /* Victory Field Animated Intro Splash (GPU transform/opacity only) */
@@ -283,4 +346,143 @@ input[type="range"].vf-slider::-moz-range-thumb {
 .vf-eq-2 { animation: vfEq2 0.48s ease-in-out infinite; }
 .vf-eq-3 { animation: vfEq3 0.62s ease-in-out infinite; }
 
+/* Cinematic reveal + ambient motion */
+@keyframes vfRiseIn {
+  0% { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(4px); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+.vf-rise-in { animation: vfRiseIn 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.vf-rise-delay-1 { animation-delay: 90ms; }
+.vf-rise-delay-2 { animation-delay: 180ms; }
+.vf-rise-delay-3 { animation-delay: 280ms; }
+.vf-rise-delay-4 { animation-delay: 420ms; }
 
+@keyframes vfPulseGlow {
+  0%, 100% { box-shadow: 0 0 0 rgba(212,163,75,0), 0 0 0 rgba(181,30,46,0); }
+  50% { box-shadow: 0 0 28px rgba(212,163,75,0.18), 0 0 60px rgba(181,30,46,0.12); }
+}
+.vf-pulse-glow { animation: vfPulseGlow 3.6s ease-in-out infinite; }
+
+@keyframes vfSlowDrift {
+  0% { transform: translate3d(0,0,0) scale(1); }
+  50% { transform: translate3d(-1.5%, -1%, 0) scale(1.03); }
+  100% { transform: translate3d(0,0,0) scale(1); }
+}
+.vf-slow-drift { animation: vfSlowDrift 18s ease-in-out infinite; }
+
+@keyframes vfShimmerLine {
+  0% { transform: translateX(-120%); opacity: 0; }
+  15% { opacity: 1; }
+  100% { transform: translateX(220%); opacity: 0; }
+}
+.vf-shimmer-line {
+  position: relative;
+  overflow: hidden;
+}
+.vf-shimmer-line::after {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: 0;
+  width: 35%;
+  background: linear-gradient(90deg, transparent, rgba(255,235,180,0.35), transparent);
+  animation: vfShimmerLine 4.5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+/* Premium button */
+.vf-btn-primary {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #cf3a49 0%, #a81c2b 100%);
+  color: #fff;
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.2) inset,
+    0 10px 24px rgba(181,30,46,0.35),
+    0 2px 4px rgba(0,0,0,0.25);
+  transition: transform 0.15s ease, filter 0.2s ease, box-shadow 0.2s ease;
+}
+.vf-btn-primary:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+  box-shadow:
+    0 1px 0 rgba(255,255,255,0.25) inset,
+    0 14px 30px rgba(181,30,46,0.42),
+    0 4px 8px rgba(0,0,0,0.28);
+}
+.vf-btn-primary:active { transform: translateY(0); }
+
+.vf-btn-gold {
+  background: linear-gradient(180deg, #e3bf6a 0%, #c9962f 100%);
+  color: #1a1408;
+  box-shadow:
+    0 1px 0 rgba(255,248,220,0.55) inset,
+    0 10px 24px rgba(212,163,75,0.28);
+  transition: transform 0.15s ease, filter 0.2s ease;
+}
+.vf-btn-gold:hover { filter: brightness(1.04); transform: translateY(-1px); }
+
+/* Title treatment */
+.vf-title-display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  letter-spacing: 0.01em;
+  line-height: 0.88;
+  font-weight: 900;
+}
+.vf-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #d4a34b;
+}
+
+@keyframes vfScoreGlow {
+  0% { text-shadow: 0 0 0 rgba(251,191,36,0); transform: scale(1); }
+  35% { text-shadow: 0 0 24px rgba(251,191,36,0.55), 0 0 48px rgba(251,191,36,0.2); transform: scale(1.08); }
+  100% { text-shadow: 0 0 0 rgba(251,191,36,0); transform: scale(1); }
+}
+.vf-score-pop { animation: vfScoreGlow 0.7s ease-out; }
+
+@keyframes vfLivePulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+.vf-live-dot { animation: vfLivePulse 1.8s ease-in-out infinite; }
+
+/* atmospheric horizon line */
+.vf-horizon-line {
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(212,163,75,0.55) 20%, rgba(251,191,36,0.75) 50%, rgba(212,163,75,0.55) 80%, transparent);
+}
+
+@keyframes vfFadeUpSoft {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.vf-fade-up { animation: vfFadeUpSoft 0.45s ease-out both; }
+
+/* Global cinematic overlays */
+#root {
+  position: relative;
+}
+#root::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 999;
+  opacity: 0.04;
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 160px 160px;
+}
+#root::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 998;
+  background:
+    radial-gradient(ellipse 90% 80% at 50% 40%, rgba(0,0,0,0) 0%, rgba(0,0,0,0.06) 60%, rgba(0,0,0,0.28) 100%);
+}

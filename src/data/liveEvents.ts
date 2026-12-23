@@ -1,4 +1,4 @@
-import type {
+﻿import type {
   ChallengeItem,
   FranchiseState,
   LiveOpsCrisis,
@@ -89,10 +89,10 @@ export function getSeasonForDay(day: number): GameSeason {
 
 export function getMonthLabelForDay(day: number): string {
   const season = getSeasonForDay(day);
-  if (season === 'Spring') return 'April · Spring';
-  if (season === 'Summer') return 'July · Summer';
-  if (season === 'Fall') return 'Sept · Fall';
-  return 'Nov · Late Season';
+  if (season === 'Spring') return 'April Â| Spring';
+  if (season === 'Summer') return 'July Â| Summer';
+  if (season === 'Fall') return 'Sept Â| Fall';
+  return 'Nov Â| Late Season';
 }
 
 /**
@@ -225,7 +225,7 @@ export function computeDailyBusinessPulse(
       label: parkingFillPct >= 94 ? 'Parking Lot Full' : 'Parking Bottleneck',
       category: 'Parking',
       lossPerMin: loss,
-      detail: `${parkingFillPct}% full — cars circling West St`,
+      detail: `${parkingFillPct}% full  -  cars circling West St`,
       severity: parkingFillPct >= 92 ? 'crit' : 'warn',
     });
   }
@@ -245,8 +245,8 @@ export function computeDailyBusinessPulse(
           lossPerMin: loss,
           detail:
             st.inventoryPct <= 35
-              ? `Low stock (${Math.round(st.inventoryPct)}%) · ${st.queueMin.toFixed(1)}m line`
-              : `${st.queueMin.toFixed(1)}m queue — fans walking away`,
+              ? `Low stock (${Math.round(st.inventoryPct)}%) Â| ${st.queueMin.toFixed(1)}m line`
+              : `${st.queueMin.toFixed(1)}m queue  -  fans walking away`,
           severity: st.inventoryPct <= 20 || st.queueMin >= 9.0 ? 'crit' : 'warn',
         });
       }
@@ -261,7 +261,7 @@ export function computeDailyBusinessPulse(
       label: wMeta.label,
       category: 'Weather',
       lossPerMin: loss,
-      detail: `Vis ${wMeta.visibility} · grip ${Math.round(wMeta.roadFriction * 100)}%`,
+      detail: `Vis ${wMeta.visibility} Â| grip ${Math.round(wMeta.roadFriction * 100)}%`,
       severity: wMeta.attendanceMod <= 0.74 ? 'crit' : 'warn',
     });
   }
@@ -273,7 +273,7 @@ export function computeDailyBusinessPulse(
       label: 'Flat Crowd Energy',
       category: 'Entertainment',
       lossPerMin: 380,
-      detail: `Rowdie energy ${Math.round(franchise.mascotEnergy ?? 70)}% · Buzz ${franchise.buzz}%`,
+      detail: `Rowdie energy ${Math.round(franchise.mascotEnergy ?? 70)}% Â| Buzz ${franchise.buzz}%`,
       severity: 'warn',
     });
   }
@@ -300,7 +300,7 @@ export function computeDailyBusinessPulse(
               ? 'Merch'
               : 'Concessions',
       lossPerMin: extra,
-      detail: `Urgent · ${activeCrisis.secondsLeft}s remaining`,
+      detail: `Urgent Â| ${activeCrisis.secondsLeft}s remaining`,
       severity: 'crit',
     });
   }
@@ -348,7 +348,7 @@ export function getDayPeriodLabel(hour: number): string {
   if (h >= 13 && h < 15.5) return 'Afternoon Matinee';
   if (h >= 15.5 && h < 18.5) return 'Rush Hour Traffic';
   if (h >= 18.5 && h < 20.5) return 'First Pitch & Sunset';
-  if (h >= 20.5 && h < 22.5) return 'Late Innings · Lights On';
+  if (h >= 20.5 && h < 22.5) return 'Late Innings Â| Lights On';
   return 'Post-Game Cleanup';
 }
 
@@ -698,19 +698,20 @@ export function computeReviewSummary(
   else missing.push('Try Instant Replay (R) after a hit or demo home run');
 
   if (franchise.sponsors.some((s) => s.active)) completed.push('Signed at least one ballpark sponsor');
-  else missing.push('Sign a local sponsor in the Owner’s Office Deals tab');
+  else missing.push("Sign a local sponsor in the Owner's Office Deals tab");
 
   let nextAction = 'Simulate Game Day from the bottom bar to earn revenue and draw bigger crowds.';
   if (franchise.fillPct < 45) {
-    nextAction = 'Open Office → Marketing or lower ticket price to fill the lower bowl past 45%.';
+    nextAction = 'Open Office > Marketing or lower ticket price to fill the lower bowl past 45%.';
   } else if (scoreHistory.length === 0) {
     nextAction = 'Tap Bat (B) to try Practice mode or launch a Home Run Derby for extra fan buzz.';
   } else if (!franchise.sponsors.some((s) => s.active)) {
-    nextAction = 'Open Office → Deals to sign your first sponsor and lock in steady per-game income.';
+    nextAction = 'Open Office > Deals to sign your first sponsor and lock in steady per-game income.';
   } else if (doneChal < challenges.length) {
     const next = challenges.find((c) => !c.completed);
-    if (next) nextAction = `Next Challenge: ${next.title} — ${next.description}`;
+    if (next) nextAction = `Next Challenge: ${next.title} - ${next.description}`;
   }
 
   return { completed, missing, nextAction };
 }
+
