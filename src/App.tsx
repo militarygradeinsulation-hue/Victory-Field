@@ -176,7 +176,17 @@ export default function App() {
   const [voiceOn, setVoiceOn] = useState<boolean>(false);
   const [reducedMotion, setReducedMotion] = useState<boolean>(false);
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
-  const [mobileView, setMobileView] = useState<boolean>(() => (typeof window !== 'undefined' ? window.innerWidth < 768 : false));
+  const [mobileView, setMobileView] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const saved = window.localStorage.getItem('vf.mobileView');
+      if (saved === '1') return true;
+      if (saved === '0') return false;
+    } catch {
+      // storage unavailable
+    }
+    return window.innerWidth < 768;
+  });
   const [showDimensions, setShowDimensions] = useState<boolean>(false);
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [quality, setQuality] = useState<'sharp' | 'fast'>('sharp');
@@ -422,6 +432,14 @@ export default function App() {
       // ignore
     }
   }, [followPrefs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('vf.mobileView', mobileView ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, [mobileView]);
 
   useEffect(() => {
     engineRef.current?.setReducedMotion(reducedMotion);
