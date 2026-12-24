@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ProfilePicker, StorageNotice } from './components/ProfilePicker';
-import { activeSlot } from './data/profileStore';
 import { AnimatedIntroSplash } from './components/AnimatedIntroSplash';
 import { BottomDock } from './components/BottomDock';
 import { BroadcastTicker } from './components/BroadcastTicker';
@@ -8,8 +7,6 @@ import { FranchiseStudioModal, type StudioTab } from './components/FranchiseStud
 import type { HistoricalPlaybackSnapshot } from './components/HistoricalGamesPanel';
 import { KidsGameHud } from './components/KidsGameHud';
 import { CareerHub, type CareerResult } from './components/CareerHub';
-import { GuidedWalkthroughOverlay } from './components/GuidedWalkthroughOverlay';
-import { PlayHubModal } from './components/PlayHubModal';
 import { CAREER, PERK_MAX, loadCareer, saveCareer, xpLevel, type CareerLevel, type CareerSave, type PerkId } from './data/careerData';
 import type { HistoricalGame } from './data/historicalGames';
 import { INDIANAPOLIS_LANDMARKS } from './data/landmarks';
@@ -35,6 +32,7 @@ import {
 import {
   COMPANY_TIER_CONFIG,
   awardProgressionXp,
+  isUnlockedId,
   loadProgression,
   saveProgression,
   upgradeExecSkill,
@@ -78,6 +76,14 @@ import {
   type MusicDirectorSnapshot,
   type MusicSceneMood,
 } from './engine/musicDirector';
+import { useGameModes } from './hooks/useGameModes';
+import { MainMenu } from './components/MainMenu';
+import { MUSIC_CHOICES, ProfileScreens } from './components/ProfileScreens';
+import { CoachOverlay, CutsceneOverlay, UnlockToasts } from './components/CoachOverlay';
+import { MiniGameHud } from './components/MiniGameHud';
+import { ProFinancePanel } from './components/ProFinancePanel';
+import type { CoachContext } from './data/coach';
+import { activeSlot, renameSlot } from './data/profileStore';
 import type {
   ChallengeItem,
   CompanyDifficulty,
@@ -142,19 +148,27 @@ export default function App() {
   const [autoSim, setAutoSim] = useState<boolean>(false);
   const [splashOpen, setSplashOpen] = useState<boolean>(true);
   const [playersOpen, setPlayersOpen] = useState(false);
-  const [introOpen, setIntroOpen] = useState<boolean>(() => !franchise.introSeen);
+  // the opening story now starts from Run the Club in the main menu
+  const [introOpen, setIntroOpen] = useState<boolean>(false);
   const [activeScenario, setActiveScenario] = useState<StoryScenario | null>(null);
   const [celebrationPulse, setCelebrationPulse] = useState<number>(0);
 
   const [progression, setProgression] = useState<ProgressionState>(() => loadProgression());
   const progressionRef = useRef<ProgressionState>(progression);
-  const [playHubOpen, setPlayHubOpen] = useState<boolean>(false);
-  const [walkthroughOpen, setWalkthroughOpen] = useState<boolean>(false);
-  const [cutsceneState, setCutsceneState] = useState<{ id: CutsceneId | null; label: string }>({
-    id: null,
-    label: '',
+  /** Pitching difficulty for the next Play Ball game (chosen in the main menu). */
+  const [playDifficulty, setPlayDifficulty] = useState<DifficultyMode>(() => {
+    try {
+      const d = localStorage.getItem('vf-play-difficulty');
+      return d === 'easy' || d === 'pro' ? d : 'allstar';
+    } catch {
+      return 'allstar';
+    }
   });
-  const [unlockBanner, setUnlockBanner] = useState<{ title: string; subtitle: string } | null>(null);
+  const commitProgression = useCallback((next: ProgressionState) => {
+    progressionRef.current = next;
+    setProgression(next);
+  }, []);
+  const selectTierRef = useRef<(t: CompanyDifficulty) => void>(() => undefined);
 
   const [careerOpen, setCareerOpen] = useState(false);
   const [careerSave, setCareerSave] = useState<CareerSave>(() => loadCareer());
@@ -263,6 +277,8 @@ export default function App() {
   const [trafficOffset, setTrafficOffset] = useState<number>(0);
   const [sessionConcessionEarned, setSessionConcessionEarned] = useState<number>(0);
   const [sessionLostCash, setSessionLostCash] = useState<number>(0);
+  const sessionLostCashRef = useRef(0);
+  sessionLostCashRef.current = sessionLostCash;
   const [webglError, setWebglError] = useState<boolean>(false);
   const [caption, setCaption] = useState<CommentaryLine | null>(null);
   const [voiceStatus, setVoiceStatus] = useState<VoiceEngineStatus>('muted');
@@ -515,21 +531,10 @@ export default function App() {
       const res = awardProgressionXp(progressionRef.current, xpDelta, statPatch);
       progressionRef.current = res.next;
       setProgression(res.next);
-      if (res.newlyUnlocked.length > 0) {
+      if (res.newlyUnlocked.length > 0 || res.rankedUp) {
         engineRef.current?.playUnlockCelebration();
-        const first = res.newlyUnlocked[0];
-        setUnlockBanner({
-          title: `Unlocked: ${first.title}`,
-          subtitle: `${res.next.xp.toLocaleString()} XP · Level ${res.next.level} ${res.newRankTitle}`,
-        });
-        window.setTimeout(() => setUnlockBanner(null), 5000);
-      } else if (res.rankedUp) {
-        engineRef.current?.playUnlockCelebration();
-        setUnlockBanner({
-          title: `Rank Up: Level ${res.next.level} · ${res.newRankTitle}`,
-          subtitle: '+1 Executive Skill Point earned! Spend it in Modes.',
-        });
-        window.setTimeout(() => setUnlockBanner(null), 4600);
+        // one toast pipeline for unlocks and rank-ups (the coach overlay's toast stack)
+        modesRef.current?.announce(res);
       }
     },
     [],
@@ -550,24 +555,8 @@ export default function App() {
   }, [reducedMotion]);
 
   useEffect(() => {
-    engineRef.current?.setMusicEnabled(musicOn);
-    void musicDirectorRef.current?.setEnabled(musicOn);
-  }, [musicOn]);
-
-  useEffect(() => {
     musicDirectorRef.current?.setDuckedForSuite(ownerOpen);
   }, [ownerOpen]);
-
-  useEffect(() => {
-    let mood: MusicSceneMood = 'pregame';
-    if (cutsceneState.id) mood = 'cutscene';
-    else if (kidGame.active && kidGame.mode === 'clutch') mood = 'clutch';
-    else if (kidGame.active) mood = 'batting';
-    else if (ownerOpen) mood = 'suite';
-    else if (drawerTab === 'concessions' || drawerTab === 'store') mood = 'concessions';
-    else if (hourOfDay >= 19 || hourOfDay < 6) mood = 'sunset';
-    musicDirectorRef.current?.setSceneMood(mood);
-  }, [cutsceneState.id, kidGame.active, kidGame.mode, ownerOpen, drawerTab, hourOfDay]);
 
   useEffect(() => {
     commentatorRef.current?.setVoiceEnabled(voiceOn);
@@ -642,11 +631,93 @@ export default function App() {
     }, 3000);
   }, []);
 
+  // ---------- ways to play, progression, coach ----------
+  const coachCtxRef = useRef<CoachContext>({ maxQueueMin: 0, lossPerMin: 0, fillPct: 0, ticketPrice: 0, cash: 0, crisisOpen: false });
+  const getCoachContext = useCallback(() => coachCtxRef.current, []);
+  const modes = useGameModes({
+    engineRef,
+    kidGame,
+    coachContext: getCoachContext,
+    hourOfDay,
+    onToast: showToast,
+    progression,
+    progressionRef,
+    commitProgression,
+    playerName: activeSlot().name || careerSave.name,
+    clubTier: franchise.companyTier ?? 'minor_league',
+    onSelectClubTier: (t) => selectTierRef.current(t),
+  });
+  const modesRef = useRef(modes);
+  modesRef.current = modes;
+
+  // ---------- one music system ----------
+  // The Music switch is the master. The picked track (Settings) or Auto decides the source:
+  // an original synthesized theme (title, organ, office, night...) or the recorded ballpark playlist.
+  const musicChoice = modes.musicChoice;
+  useEffect(() => {
+    const synth = musicOn && musicChoice.source === 'synth';
+    const recorded = musicOn && musicChoice.source === 'recorded';
+    engineRef.current?.setMusicEnabled(synth);
+    void musicDirectorRef.current?.setEnabled(recorded);
+    if (recorded && musicChoice.id) musicDirectorRef.current?.selectTrackById(musicChoice.id);
+    musicDirectorRef.current?.setAutoMatch(recorded && !musicChoice.id);
+  }, [musicOn, musicChoice]);
+  useEffect(() => {
+    musicDirectorRef.current?.setVolume(progression.settings.musicVolume);
+  }, [progression.settings.musicVolume]);
+  /** What the ticker and dock show as now playing, from whichever source is on. */
+  const nowPlaying = useMemo(() => {
+    if (musicChoice.source === 'recorded') return musicSnapshot.currentTrack;
+    const label = MUSIC_CHOICES.find((c) => c.id === musicChoice.id)?.label ?? 'Original theme';
+    return { ...musicSnapshot.currentTrack, id: musicChoice.id, title: label, artist: 'Original score', shortLabel: label };
+  }, [musicChoice, musicSnapshot.currentTrack]);
+
+  useEffect(() => {
+    let mood: MusicSceneMood = 'pregame';
+    if (modes.cutscene.id) mood = 'cutscene';
+    else if (kidGame.active && kidGame.mode === 'clutch') mood = 'clutch';
+    else if (kidGame.active) mood = 'batting';
+    else if (ownerOpen) mood = 'suite';
+    else if (drawerTab === 'concessions' || drawerTab === 'store') mood = 'concessions';
+    else if (hourOfDay >= 19 || hourOfDay < 6) mood = 'sunset';
+    musicDirectorRef.current?.setSceneMood(mood);
+  }, [modes.cutscene.id, kidGame.active, kidGame.mode, ownerOpen, drawerTab, hourOfDay]);
+
+  const crisisStartRef = useRef<{ total: number } | null>(null);
+  {
+    const stands = franchise.liveStands ?? [];
+    const worst = stands.reduce<(typeof stands)[number] | null>((a, b) => (!a || b.queueMin > a.queueMin ? b : a), null);
+    coachCtxRef.current = {
+      maxQueueMin: worst?.queueMin ?? 0,
+      worstStand: worst?.name,
+      lossPerMin: businessPulse.activeLossPerMin,
+      fillPct: franchise.fillPct,
+      ticketPrice: franchise.ticketPrice,
+      cash: franchise.cash,
+      lastNet: franchise.history[0]?.net,
+      crisisOpen: !!liveCrisis,
+      strikes: kidGame.active ? kidGame.strikes : undefined,
+      balls: kidGame.active ? kidGame.balls : undefined,
+      loanCount: modes.proFinance.loans.length,
+    };
+  }
+  const businessPaused = modes.menuOpen || modes.context === 'play' || !!modes.mini.kind;
+  const businessPausedRef = useRef(businessPaused);
+  businessPausedRef.current = businessPaused;
+
   const handleRunGameDay = useCallback(() => {
-    const { next, summary, triggeredEventEffect, isNewSellout } = simulateGameDay(
-      franchiseRef.current,
-      weatherRef.current,
-    );
+    const sim = simulateGameDay(franchiseRef.current, weatherRef.current);
+    const { triggeredEventEffect, isNewSellout } = sim;
+    // Run the Club tier tuning and the Pro books
+    const day = modesRef.current.closeClubDay(sim.summary, sessionLostCashRef.current, sim.next.buzz);
+    const summary = { ...sim.summary, net: day.net };
+    const next = {
+      ...sim.next,
+      cash: sim.next.cash + day.cashDelta,
+      capacity: sim.next.capacity + day.seats,
+      history: [summary, ...sim.next.history.slice(1)],
+      news: day.note ? [day.note, ...sim.next.news].slice(0, 6) : sim.next.news,
+    };
     franchiseRef.current = next;
     setFranchise(next);
     setSessionConcessionEarned(0);
@@ -729,8 +800,10 @@ export default function App() {
   useEffect(() => {
     if (splashOpen || introOpen || activeScenario || kidGame.active || playSpeed === 0) return;
     const timer = window.setInterval(() => {
+      if (businessPausedRef.current) return;
+      const tierNow = modesRef.current.tier;
       const res = tickLiveStands(franchiseRef.current, weatherRef.current);
-      const tickBleed = Math.min(480, Math.round(activeLossRateRef.current * 0.08));
+      const tickBleed = Math.min(480, Math.round(activeLossRateRef.current * 0.08 * tierNow.lossBleedMult));
       setSessionConcessionEarned((v) => v + res.cashEarned);
       if (tickBleed > 0) setSessionLostCash((v) => v + tickBleed);
       setFranchise((prev) => ({
@@ -745,12 +818,16 @@ export default function App() {
         COMPANY_TIER_CONFIG[franchiseRef.current.companyTier ?? 'minor_league'].crisisIntervalMs;
       if (!liveCrisis && now - lastCrisisAtRef.current > crisisCooldownMs) {
         lastCrisisAtRef.current = now;
-        const crisis = generateRandomBottleneck(
+        const raw = generateRandomBottleneck(
           franchiseRef.current,
           hourRef.current,
           weatherRef.current,
           recentCrisisKindsRef.current,
         );
+        if ((raw.kind === 'traffic' || raw.kind === 'construction') && !tierNow.trafficEvents) return;
+        if (raw.kind === 'weather' && !tierNow.weatherEvents) return;
+        const crisis = { ...raw, secondsLeft: Math.max(8, Math.round(raw.secondsLeft * tierNow.crisisWindowMult)) };
+        crisisStartRef.current = { total: crisis.secondsLeft };
         recentCrisisKindsRef.current = [...recentCrisisKindsRef.current, crisis.kind].slice(-6);
         setLiveCrisis(crisis);
         engineRef.current?.playWalkieAlert();
@@ -786,6 +863,15 @@ export default function App() {
     const timer = window.setInterval(() => {
       setLiveCrisis((prev) => {
         if (!prev) return null;
+        const auto = modesRef.current.tier.autoResolveSec;
+        const total = crisisStartRef.current?.total ?? prev.secondsLeft;
+        if (auto > 0 && total - prev.secondsLeft >= auto) {
+          window.setTimeout(() => {
+            showToast(`Your staff handled it: ${prev.title}`);
+            modesRef.current.notify('crisis');
+          }, 0);
+          return null;
+        }
         if (prev.secondsLeft <= 1) {
           engineRef.current?.playBoo();
           setFranchise((f) => ({
@@ -848,13 +934,14 @@ export default function App() {
           bumpChallenge('chal-first-hr', 1);
           grantXp(45, { homeRunsHit: 1 });
           commentatorRef.current?.speak('Crushed! That ball is outta here!', 'pbp', { priority: true });
-          window.setTimeout(() => engineRef.current?.triggerInstantReplay(), 900);
+          // in a game you play, the home run cinematic is the replay; elsewhere the replay director runs
+          window.setTimeout(() => {
+            const e = engineRef.current;
+            if (e && !kidGameRef.current.active && progressionRef.current.settings.cutscenes && !e.isCutscenePlaying()) e.triggerInstantReplay();
+          }, 900);
         },
         onTargetHit: (combo) => {
           grantXp(15 + combo * 5, { targetsHit: 1 });
-        },
-        onCutsceneChanged: (id, label) => {
-          setCutsceneState({ id, label: label ?? '' });
         },
         onContextLost: () => {
           setWebglError(true);
@@ -862,6 +949,9 @@ export default function App() {
         onContextRestored: () => {
           setWebglError(false);
         },
+        onMiniGameUpdate: (st) => modesRef.current.bus.current.mini(st),
+        onCutscene: (id, caption) => modesRef.current.bus.current.cutscene(id, caption),
+        onGameEvent: (k) => modesRef.current.bus.current.event(k),
         onCareerFinished: ({ levelId, won, stars, objectives }) => {
           const level = CAREER.find((l) => l.id === levelId);
           if (!level) return;
@@ -928,10 +1018,10 @@ export default function App() {
             created.setCameraPreset('teamstore');
             showToast(`Browsing ${hit.name}`);
           } else if (hit.type === 'rowdie') {
-            showToast('Rowdie fires the T-Shirt Cannon!');
+            showToast('Hoot fires the T-Shirt Cannon!');
           } else if (hit.type === 'dugout3b') {
             created.setCameraPreset('dugout3b');
-            showToast('Indianapolis Indians Home Dugout');
+            showToast('Home Dugout');
           } else if (hit.type === 'dugout1b') {
             created.setCameraPreset('dugout1b');
             showToast('Visiting Team Dugout');
@@ -953,7 +1043,12 @@ export default function App() {
       created.setAttendanceFill(franchise.fillPct / 100);
       created.setFollowPrefs(followPrefs);
       created.setConcourseHealth(franchise.liveStands ?? [], opsHeatmapVisible);
-    } catch {
+      const st0 = modesRef.current.profile.settings;
+      created.setGraphicsLevel(st0.graphics);
+      created.setCutscenesEnabled(st0.cutscenes);
+      created.setMusicVolume(st0.musicVolume);
+    } catch (err) {
+      console.error('[VictoryField3D] Failed to initialize 3D view:', err);
       setWebglError(true);
     }
 
@@ -1322,6 +1417,8 @@ export default function App() {
       boardDelta: mode === 'full' ? 3 : 2,
     });
     setLiveCrisis(null);
+    modesRef.current.grant([{ skill: 'operations', amount: 15 }]);
+    modesRef.current.notify('crisis');
     engineRef.current?.playPurchaseChime();
     grantXp(30, { crisesResolved: 1 });
     commentatorRef.current?.speak(
@@ -1341,6 +1438,8 @@ export default function App() {
     bumpChallenge('chal-resolve-3', 1);
     const resolvedName = liveCrisis.standName ?? 'stand';
     setLiveCrisis(null);
+    modesRef.current.grant([{ skill: 'operations', amount: 15 }]);
+    modesRef.current.notify('crisis');
     commentatorRef.current?.speak(`Reserve shift deployed to ${resolvedName}. Lines are moving again!`, 'hint');
     showToast(`Shifted reserve crew to ${resolvedName}!`);
   };
@@ -1401,11 +1500,11 @@ export default function App() {
       ...prev,
       mascotEnergy: Math.max(10, (prev.mascotEnergy ?? 70) - 55),
       buzz: Math.min(100, prev.buzz + 5),
-      news: ['Rowdie fired up Victory Field with a full-bowl hype wave!', ...prev.news].slice(0, 6),
+      news: ['Hoot fired up Victory Field with a full-bowl hype wave!', ...prev.news].slice(0, 6),
     }));
     engineRef.current?.celebrateWithRowdie();
     engineRef.current?.triggerWave();
-    showToast('Rowdie unleashed a Ballpark Hype Wave (+5 Buzz)!');
+    showToast('Hoot unleashed a Ballpark Hype Wave (+5 Buzz)!');
   };
 
   const handleSaveAnalyticsView = (view: Omit<SavedAnalyticsView, 'id'>) => {
@@ -1418,8 +1517,8 @@ export default function App() {
   };
 
   const handleSelectCompanyTier = (tier: CompanyDifficulty, resetSeason: boolean) => {
-    if (tier === 'pro' && !progressionRef.current.unlockedIds.includes('tier_pro')) {
-      showToast('Simulate 4 game days or earn 300 XP to unlock Pro Executive tier.');
+    if (tier === 'pro' && !isUnlockedId(progressionRef.current, 'tier_pro')) {
+      showToast('Pro club is locked: simulate 4 game days, reach Finance level 3, or earn 300 XP.');
       return;
     }
     const spec = COMPANY_TIER_CONFIG[tier];
@@ -1445,6 +1544,8 @@ export default function App() {
     showToast(`Switched company tier to ${spec.label}`);
   };
 
+  selectTierRef.current = (t) => handleSelectCompanyTier(t, false);
+
   const handleUpgradeExecSkill = (skillId: ExecSkillId) => {
     const nextProg = upgradeExecSkill(progressionRef.current, skillId);
     if (!nextProg) return;
@@ -1469,7 +1570,7 @@ export default function App() {
   };
 
   const handleLaunchFireworks = () => {
-    if (!progressionRef.current.unlockedIds.includes('fx_fireworks')) {
+    if (!isUnlockedId(progressionRef.current, 'fx_fireworks')) {
       showToast('Simulate 2 game days or earn 180 XP to unlock Skyline Fireworks.');
       return;
     }
@@ -1488,8 +1589,11 @@ export default function App() {
       setAudioOn(true);
       engineRef.current?.setAudioEnabled(true);
     }
-    musicDirectorRef.current?.nextTrack();
-    showToast('Switched ballpark soundtrack');
+    const choices = MUSIC_CHOICES.filter((c) => c.id !== 'auto' && (!c.unlock || isUnlockedId(progressionRef.current, c.unlock)));
+    const cur = choices.findIndex((c) => c.id === progressionRef.current.settings.musicTrack);
+    const next = choices[(cur + 1) % choices.length];
+    modesRef.current.updateSettings({ musicTrack: next.id });
+    showToast(`Music: ${next.label}`);
   };
 
   const handleSelectMusicTrack = (trackId: string) => {
@@ -1501,7 +1605,7 @@ export default function App() {
       setAudioOn(true);
       engineRef.current?.setAudioEnabled(true);
     }
-    musicDirectorRef.current?.selectTrackById(trackId);
+    modesRef.current.updateSettings({ musicTrack: trackId });
   };
 
   const handleResetFranchise = () => {
@@ -1762,7 +1866,7 @@ export default function App() {
     handleFocusIssueIn3D(issue, false);
     if (issue.category === 'Entertainment') {
       engineRef.current?.celebrateWithRowdie();
-      showToast('Firing up Rowdie to boost crowd energy!');
+      showToast('Firing up Hoot to boost crowd energy!');
     } else {
       showToast(`Watching ${issue.label} — ${issue.detail}`);
     }
@@ -1945,6 +2049,7 @@ export default function App() {
       <div ref={mountRef} className="absolute inset-0 h-full w-full touch-none" />
 
       {/* Quick mobile/simple view toggle */}
+      {!modes.menuOpen && !modes.cutscene.id && (
       <button
         type="button"
         onClick={() => setMobileView((v) => {
@@ -1958,9 +2063,10 @@ export default function App() {
       >
         {mobileView ? 'Full View' : 'Mobile View'}
       </button>
+      )}
 
       {/* Broadcast play call */}
-      {game.lastCall && !kidGame.active && (
+      {game.lastCall && !kidGame.active && !modes.menuOpen && !modes.cutscene.id && (
         <div className="pointer-events-none absolute left-1/2 top-[8.5rem] z-20 w-[min(92vw,42rem)] -translate-x-1/2 sm:top-24">
           <div className="mx-auto rounded-xl border border-white/10 bg-[#0b1526]/72 px-4 py-2 text-center shadow-xl backdrop-blur">
             <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-[#d4a34b]">Play Call</div>
@@ -1987,6 +2093,7 @@ export default function App() {
       )}
 
       {/* Simple quick actions (fun-first) */}
+      {!modes.menuOpen && !modes.cutscene.id && (
       <div className="pointer-events-auto absolute left-1/2 top-[4.5rem] z-30 flex max-w-[94vw] -translate-x-1/2 flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#0b1526]/82 px-2.5 py-2 shadow-lg backdrop-blur sm:top-4 sm:rounded-full">
         <div className="px-2 text-[11px] font-mono text-amber-200/90 tabular-nums">
           IND {game.homeScore} · VIS {game.awayScore} <span className="text-white/40">|</span> {game.isTop ? 'Top' : 'Bot'} {game.inning}
@@ -2021,6 +2128,7 @@ export default function App() {
           {hourOfDay > 18 || hourOfDay < 6 ? 'Day' : 'Night'}
         </button>
       </div>
+      )}
 
       {/* Seamless 60fps 2D Broadcast Ballpark fallback when WebGL is blocked or lost */}
       {webglError && (
@@ -2063,7 +2171,8 @@ export default function App() {
       )}
 
       {/* Minimal Top HUD */}
-      <TopHud
+      {!modes.menuOpen && !modes.cutscene.id && <TopHud
+        onOpenMenu={modes.openMenu}
         onOpenPlayers={() => setPlayersOpen(true)}
         playerName={activeSlot().name}
         playerColor={activeSlot().color}
@@ -2089,7 +2198,7 @@ export default function App() {
         onOpenPlayHub={() => {
           setDrawerTab(null);
           setOwnerOpen(false);
-          setPlayHubOpen(true);
+          modes.openMenu();
         }}
         onTogglePlayGame={() => {
           if (kidGame.active) {
@@ -2144,20 +2253,10 @@ export default function App() {
           if (tab === 'concessions') handleSelectPreset('concessions');
           if (tab === 'store') handleSelectPreset('teamstore');
         }}
-      />
-
-      {/* Unlock & Rank-Up Celebration Banner */}
-      {unlockBanner && (
-        <div
-          className="pointer-events-auto fixed top-[max(4rem,calc(env(safe-area-inset-top)+3.5rem))] left-1/2 z-40 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-xl border border-amber-400/50 bg-[#0b1526]/95 px-4 py-2.5 text-center shadow-2xl"
-        >
-          <div className="text-xs font-bold text-amber-300">{unlockBanner.title}</div>
-          <div className="text-[11px] text-slate-300">{unlockBanner.subtitle}</div>
-        </div>
-      )}
+      />}
 
       {/* Transient Non-Blocking Ballpark Notification */}
-      {toast && !unlockBanner && (
+      {toast && (
         <div
           className="pointer-events-none fixed top-[max(3.5rem,calc(env(safe-area-inset-top)+3rem))] left-1/2 z-30 max-w-[calc(100vw-1.5rem)] -translate-x-1/2 rounded-lg border border-white/14 px-3 py-1.5 text-center text-xs font-medium text-white shadow-xl"
           style={{ backgroundColor: 'rgba(11, 17, 26, 0.88)' }}
@@ -2167,7 +2266,7 @@ export default function App() {
       )}
 
       {/* Left-Side Live Business Analytics Panel */}
-      {!introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && !studioOpen && !activeScenario && !kidGame.active && (
+      {!introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && !studioOpen && !activeScenario && !kidGame.active && !businessPaused && !modes.menuOpen && !modes.cutscene.id && (
         <LiveBusinessHud
           day={franchise.day}
           monthLabel={monthLabel}
@@ -2210,7 +2309,7 @@ export default function App() {
       )}
 
       {/* Timed Live Concourse, Traffic, Construction, Weather & No-Show Alert */}
-      {!introOpen && !activeScenario && (
+      {!introOpen && !activeScenario && !modes.menuOpen && !modes.cutscene.id && (
         <LiveOpsBanner
           crisis={liveCrisis}
           cash={franchise.cash}
@@ -2261,16 +2360,46 @@ export default function App() {
         onToggleOpsHeatmap={() => setOpsHeatmapVisible((v) => !v)}
         onToggleAutoSim={() => setAutoSim((v) => !v)}
         onRunGameDay={handleRunGameDay}
-        onChangeTicketPrice={(price) => setFranchise((prev) => ({ ...prev, ticketPrice: price }))}
         onChangeCompanyTier={handleSelectCompanyTier}
-        onOpenWalkthrough={() => setWalkthroughOpen(true)}
+        onOpenWalkthrough={() => modes.setScreen('playbook')}
+        onChangeTicketPrice={(price) => {
+          setFranchise((prev) => ({ ...prev, ticketPrice: price }));
+          modesRef.current.notify('price');
+        }}
+        allowedTabs={modes.tier.ownerTabs}
+        tierLabel={modes.tier.label}
+        financePanel={
+          modes.tier.proFinance ? (
+            <ProFinancePanel
+              state={modes.proFinance}
+              cash={franchise.cash}
+              onTakeLoan={(id) => {
+                const cash = modes.proTakeLoan(id, franchise.day);
+                if (cash > 0) {
+                  setFranchise((prev) => ({ ...prev, cash: prev.cash + cash, news: [`Loan funded: +${formatMoney(cash)}`, ...prev.news].slice(0, 6) }));
+                  modes.grant([{ skill: 'finance', amount: 10 }]);
+                }
+              }}
+              onStartProject={(id) => {
+                const cost = modes.proStartProject(id);
+                if (cost > 0) {
+                  setFranchise((prev) => ({ ...prev, cash: prev.cash - cost, news: [`Construction started (-${formatMoney(cost)})`, ...prev.news].slice(0, 6) }));
+                  modes.grant([{ skill: 'finance', amount: 20 }]);
+                }
+              }}
+            />
+          ) : undefined
+        }
         onHireOrUpgradeStaff={handleHireOrUpgradeStaff}
         onLaunchCampaign={handleLaunchCampaign}
         onBookEvent={handleBookEvent}
         onSignSponsor={handleSignSponsor}
         onAcceptInvestor={handleAcceptInvestor}
         onBuyUpgrade={handleBuyUpgrade}
-        onReallocateShift={handleReallocateShift}
+        onReallocateShift={(standId, delta) => {
+          handleReallocateShift(standId, delta);
+          modesRef.current.notify('staff');
+        }}
         onRestockStand={handleRestockStand}
         onTriggerMascotSurge={handleTriggerMascotSurge}
         onSaveAnalyticsView={handleSaveAnalyticsView}
@@ -2301,11 +2430,7 @@ export default function App() {
         onPlay={() => {
           lastCrisisAtRef.current = Date.now();
           setSplashOpen(false);
-          if (!franchiseRef.current.introSeen) {
-            setIntroOpen(true);
-          } else if (!reducedMotion && !kidGameRef.current.active) {
-            window.setTimeout(() => engineRef.current?.playCutscene('opening_flyover'), 180);
-          }
+          modesRef.current.openMenu();
         }}
         onOpenStory={() => {
           lastCrisisAtRef.current = Date.now();
@@ -2315,9 +2440,7 @@ export default function App() {
         onSkip={() => {
           lastCrisisAtRef.current = Date.now();
           setSplashOpen(false);
-          if (!franchiseRef.current.introSeen) {
-            handleSkipIntro();
-          }
+          modesRef.current.openMenu();
         }}
       />
 
@@ -2350,14 +2473,14 @@ export default function App() {
       />
 
       {/* Live Announcer Caption Strip & Replay Framing */}
-      {!splashOpen && !introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && !playHubOpen && !walkthroughOpen && (
+      {!splashOpen && !introOpen && !ownerOpen && !drawerTab && !mapOpen && !guideOpen && !modes.menuOpen && !modes.cutscene.id && (
         <BroadcastTicker
           caption={caption}
           replayActive={replayState.active}
           replayLabel={replayState.label}
           reducedMotion={reducedMotion}
           musicOn={musicOn}
-          currentTrack={musicSnapshot.currentTrack}
+          currentTrack={nowPlaying}
           onToggleMusic={() => {
             const next = !musicOn;
             if (next && !audioOn) {
@@ -2371,25 +2494,6 @@ export default function App() {
           onStopReplay={() => engineRef.current?.stopInstantReplay()}
           onReplayLast={() => engineRef.current?.triggerInstantReplay()}
         />
-      )}
-
-      {/* Cutscene Cinema Letterbox & Skip Bar */}
-      {cutsceneState.id && !replayState.active && (
-        <div className="pointer-events-none fixed inset-0 z-40">
-          <div className="absolute inset-x-0 top-0 h-[7vh] bg-black" />
-          <div className="absolute inset-x-0 bottom-0 h-[7vh] bg-black flex items-center justify-between px-4 sm:px-8">
-            <span className="text-xs font-bold tracking-wider uppercase text-amber-300">
-              {cutsceneState.label}
-            </span>
-            <button
-              type="button"
-              onClick={() => engineRef.current?.stopCutscene(true)}
-              className="pointer-events-auto rounded-md border border-white/20 bg-white/10 px-3 py-1 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
-            >
-              Skip Cutscene
-            </button>
-          </div>
-        </div>
       )}
 
       {/* Cinema letterbox bars while the replay director is running */}
@@ -2574,68 +2678,8 @@ export default function App() {
         />
       )}
 
-      {/* Play Hub & Progression Command Center */}
-      <PlayHubModal
-        open={playHubOpen}
-        onClose={() => setPlayHubOpen(false)}
-        progression={progression}
-        franchise={franchise}
-        activeDifficulty={kidGame.difficulty}
-        musicSnapshot={musicSnapshot}
-        onStartGameMode={handleStartGameMode}
-        onOpenCareer={() => {
-          setCareerResult(null);
-          setCareerOpen(true);
-        }}
-        onOpenOwnerHub={() => setOwnerOpen(true)}
-        onOpenGuides={() => {
-          setPlayHubOpen(false);
-          setWalkthroughOpen(true);
-        }}
-        onSelectCompanyTier={handleSelectCompanyTier}
-        onUpgradeExecSkill={handleUpgradeExecSkill}
-        onPlayCutscene={(id) => {
-          if (!audioOn) {
-            setAudioOn(true);
-            engineRef.current?.setAudioEnabled(true);
-          }
-          engineRef.current?.playCutscene(id);
-        }}
-        onLaunchFireworks={handleLaunchFireworks}
-        onSelectTrack={handleSelectMusicTrack}
-        onToggleMusic={() => setMusicOn((m) => !m)}
-        onToggleAutoMatchMusic={() => {
-          musicDirectorRef.current?.setAutoMatch(!musicSnapshot.autoMatch);
-        }}
-        onPlayOrgan={() => {
-          if (!audioOn) {
-            setAudioOn(true);
-            engineRef.current?.setAudioEnabled(true);
-          }
-          engineRef.current?.playOrganCharge();
-        }}
-      />
-
-      {/* Interactive Guides & Coach Walkthrough */}
-      <GuidedWalkthroughOverlay
-        open={walkthroughOpen}
-        onClose={() => setWalkthroughOpen(false)}
-        franchise={franchise}
-        weather={weather}
-        progression={progression}
-        onToggleCoachTips={() =>
-          setProgression((prev) => ({ ...prev, coachTipsOn: !prev.coachTipsOn }))
-        }
-        onCompleteGuide={(guideId) => {
-          if (!progression.guidesCompleted.includes(guideId)) {
-            grantXp(75, { completedGuideId: guideId });
-            showToast(`Completed ${guideId === 'baseball' ? 'Baseball' : 'Company'} Guide (+75 XP)!`);
-          }
-        }}
-      />
-
       {/* Playable Batting HUD */}
-      {kidGame.active ? (
+      {kidGame.active && !modes.cutscene.id ? (
         <KidsGameHud
           state={kidGame}
           unlockedIds={progression.unlockedIds}
@@ -2676,9 +2720,12 @@ export default function App() {
             engineRef.current?.setKidMode(m);
           }}
           onChangeAim={(a) => engineRef.current?.setKidAim(a)}
-          onExit={() => engineRef.current?.exitKidGame()}
+          onExit={() => {
+            engineRef.current?.exitKidGame();
+            modes.openMenu();
+          }}
         />
-      ) : (
+      ) : modes.mini.kind || modes.menuOpen || modes.cutscene.id || kidGame.active ? null : (
         <BottomDock
           collapsed={dockCollapsed}
           onToggleCollapse={() => setDockCollapsed((c) => !c)}
@@ -2705,7 +2752,7 @@ export default function App() {
           onCelebrateRowdie={() => {
             engineRef.current?.celebrateWithRowdie();
             handleSelectPreset('rowdie');
-            showToast('Rowdie fires the T-Shirt Cannon!');
+            showToast('Hoot fires the T-Shirt Cannon!');
           }}
           onPlayOrgan={() => {
             if (!audioOn) {
@@ -2766,11 +2813,139 @@ export default function App() {
             engineRef.current?.playCutscene(id);
           }}
           onLaunchFireworks={handleLaunchFireworks}
-          currentTrackLabel={musicSnapshot.currentTrack.shortLabel}
+          currentTrackLabel={nowPlaying.shortLabel}
           onNextTrack={handleNextMusicTrack}
         />
       )}
-      <ProfilePicker open={playersOpen} onClose={() => setPlayersOpen(false)} onReload={() => window.location.reload()} onRenamedActive={() => undefined} />
+
+      <MiniGameHud
+        state={modes.mini}
+        best={modes.mini.kind ? modes.profile.records[modes.mini.kind].best : undefined}
+        lowerIsBetter={modes.mini.kind === 'baserun'}
+        reducedMotion={reducedMotion}
+        onFieldTarget={(nx, nz) => engineRef.current?.miniFieldTarget(nx, nz)}
+        onDive={() => engineRef.current?.miniDive()}
+        onThrow={(t, m) => engineRef.current?.miniThrow(t, m)}
+        onRunTap={() => engineRef.current?.miniRunTap()}
+        onRunTurn={() => engineRef.current?.miniRunTurn()}
+        onRestart={() => modes.mini.kind && engineRef.current?.startMiniGame(modes.mini.kind)}
+        onExit={() => modes.openMenu()}
+        onMenu={() => modes.openMenu()}
+      />
+
+      <CutsceneOverlay active={!!modes.cutscene.id && !modes.menuOpen} caption={modes.cutscene.caption} letterbox onSkip={() => engineRef.current?.skipCutscene()} />
+
+      <MainMenu
+        open={modes.menuOpen && !splashOpen}
+        profile={modes.profile}
+        canResume={modes.context !== 'menu'}
+        onResume={() => modes.closeMenu()}
+        onOpenScreen={(sc) => modes.setScreen(sc)}
+        onOpenPlayers={() => setPlayersOpen(true)}
+        slotColor={activeSlot().color}
+        difficulty={playDifficulty}
+        onDifficulty={(d) => {
+          setPlayDifficulty(d);
+          try {
+            localStorage.setItem('vf-play-difficulty', d);
+          } catch {
+            // storage blocked
+          }
+        }}
+        onPlay={(id) => {
+          setDrawerTab(null);
+          setOwnerOpen(false);
+          setAutoSim(false);
+          if (!audioOn) {
+            setAudioOn(true);
+            void engineRef.current?.setAudioEnabled(true);
+          }
+          if (!musicOn) setMusicOn(true);
+          modes.playMode(id, {
+            kid: (mode) => {
+              careerLevelRef.current = null;
+              engineRef.current?.setPerks(careerSave.perks);
+              engineRef.current?.setPlayerName(modes.profile.name);
+              engineRef.current?.startKidGame(playDifficulty, mode);
+            },
+            career: () => {
+              setCareerResult(null);
+              setCareerOpen(true);
+            },
+          });
+        }}
+        onRunClub={(t) => {
+          if (!audioOn) {
+            setAudioOn(true);
+            void engineRef.current?.setAudioEnabled(true);
+          }
+          if (!musicOn) setMusicOn(true);
+          modes.runClub(t);
+          if (!franchiseRef.current.introSeen) setIntroOpen(true);
+        }}
+      />
+
+      <ProfileScreens
+        screen={modes.screen}
+        profile={modes.profile}
+        lowPower={engineRef.current?.getGraphicsInfo().lowPower ?? false}
+        onClose={() => modes.setScreen(null)}
+        onChangeScreen={(sc) => modes.setScreen(sc)}
+        onUpdateSettings={modes.updateSettings}
+        onRename={(name) => {
+          modes.rename(name);
+          renameSlot(activeSlot().id, name);
+          updateCareer((c) => ({ ...c, name }));
+        }}
+        onStartTutorial={(id) => {
+          modes.closeMenu();
+          modes.startTutorial(id);
+        }}
+        onUpgradeExecSkill={handleUpgradeExecSkill}
+        onPlayCutscene={(id) => {
+          if (!audioOn) {
+            setAudioOn(true);
+            void engineRef.current?.setAudioEnabled(true);
+          }
+          modes.setScreen(null);
+          modes.closeMenu();
+          engineRef.current?.playCutscene(id);
+        }}
+        onLaunchFireworks={() => {
+          modes.setScreen(null);
+          modes.closeMenu();
+          handleLaunchFireworks();
+        }}
+        onPlayOrgan={() => {
+          if (!audioOn) {
+            setAudioOn(true);
+            void engineRef.current?.setAudioEnabled(true);
+          }
+          engineRef.current?.playOrganCharge();
+        }}
+      />
+
+      {!modes.menuOpen && !modes.cutscene.id && (
+        <CoachOverlay
+          tutorial={modes.tutorial}
+          step={modes.tutStep}
+          onNext={modes.nextStep}
+          onBack={modes.prevStep}
+          onClose={modes.finishTutorial}
+          tip={modes.tip}
+          onDismissTip={modes.dismissTip}
+        />
+      )}
+      <UnlockToasts items={modes.toasts} onDismiss={modes.dismissToast} />
+      <ProfilePicker
+        open={playersOpen}
+        onClose={() => setPlayersOpen(false)}
+        onReload={() => window.location.reload()}
+        onRenamedActive={(name) => {
+          modes.rename(name);
+          updateCareer((c) => ({ ...c, name }));
+        }}
+      />
       <StorageNotice />
     </main>
   );

@@ -581,7 +581,7 @@ function getVehicleAssets(): VehicleAssets {
   });
 
   const shuttlePaintMat = new THREE.MeshPhysicalMaterial({
-    color: 0x142238, // Indians Navy / Downtown Transit crisp livery
+    color: 0x142238, // Downtown transit navy livery
     roughness: 0.24,
     metalness: 0.35,
     clearcoat: 1.0,

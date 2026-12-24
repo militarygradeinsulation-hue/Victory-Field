@@ -1,13 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import {
   Award,
   Calendar,
-  ExternalLink,
   History,
-  Loader2,
   Pause,
   Play,
-  Search,
   SkipBack,
   SkipForward,
   Square,
@@ -58,46 +55,9 @@ export function HistoricalGamesPanel({
   const [selectedId, setSelectedId] = useState<string>(
     playback.game?.id ?? HISTORICAL_INDIANS_GAMES[0].id,
   );
-  const [lookupQuery, setLookupQuery] = useState('');
-  const [lookupLoading, setLookupLoading] = useState(false);
-  const [lookupError, setLookupError] = useState<string | null>(null);
-  const [lookupResult, setLookupResult] = useState<{
-    summary: string;
-    sources: { url: string; title?: string }[];
-  } | null>(null);
-
   const selectedGame =
     HISTORICAL_INDIANS_GAMES.find((g) => g.id === selectedId) ?? HISTORICAL_INDIANS_GAMES[0];
   const isPlayingThisGame = playback.active && playback.game?.id === selectedGame.id;
-
-  const handleSearchBoxScore = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = lookupQuery.trim();
-    if (!q || lookupLoading) return;
-    setLookupLoading(true);
-    setLookupError(null);
-    try {
-      const resp = await fetch('/api/historical-games', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        summary?: string;
-        sources?: { url: string; title?: string }[];
-        error?: string;
-      };
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-      setLookupResult({
-        summary: data.summary || 'No game summary returned.',
-        sources: Array.isArray(data.sources) ? data.sources : [],
-      });
-    } catch (err: unknown) {
-      setLookupError(err instanceof Error ? err.message : 'Unable to look up Indians box score.');
-    } finally {
-      setLookupLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-4">
@@ -106,10 +66,10 @@ export function HistoricalGamesPanel({
         <div>
           <div className="flex items-center gap-2 text-xs font-bold text-[#fef3c7]">
             <History className="h-4 w-4 text-[#d4a34b]" />
-            Real Indianapolis Indians Victory Field Play-by-Play Archives
+            Classic Victory Field games
           </div>
           <p className="mt-0.5 text-[11px] text-slate-300">
-            Select a classic Indians game to load authentic lineups, opposing club uniforms, pitch speeds, and exact play-by-play in 3D.
+            Pick a classic game to replay it in 3D, play by play, with full lineups, uniforms and pitch speeds. Players and visiting clubs are fictional.
           </p>
         </div>
 
@@ -229,7 +189,7 @@ export function HistoricalGamesPanel({
             <div className="rounded-lg border border-white/10 bg-black/25 p-2.5">
               <div className="flex items-center gap-1 font-bold text-emerald-300">
                 <Users className="h-3 w-3" />
-                Indians Lineup
+                Indy Lineup
               </div>
               <div className="mt-1 text-[10px] text-amber-200/90">
                 SP: #{selectedGame.indiansPitcher.number} {selectedGame.indiansPitcher.name}
@@ -329,57 +289,6 @@ export function HistoricalGamesPanel({
         </div>
       </div>
 
-      {/* Live Web Search for More Historical Victory Field Games */}
-      <div className="rounded-xl border border-white/10 bg-[#0b1627] p-3.5 space-y-2.5">
-        <div className="text-xs font-bold text-[#fef3c7]">
-          Search More Real Indianapolis Indians Box Scores (Google Search Grounding)
-        </div>
-        <form onSubmit={handleSearchBoxScore} className="flex flex-wrap gap-2">
-          <input
-            type="text"
-            value={lookupQuery}
-            onChange={(e) => setLookupQuery(e.target.value)}
-            placeholder="e.g. '2024 Indianapolis Indians vs Columbus Clippers walkoff' or 'Andrew McCutchen Victory Field rehab'"
-            className="min-w-[240px] flex-1 rounded-lg border border-white/15 bg-black/35 px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-[#d4a34b] focus:outline-none"
-          />
-          <button
-            type="submit"
-            disabled={lookupLoading || !lookupQuery.trim()}
-            className="flex items-center gap-1.5 rounded-lg bg-[#164030] px-3.5 py-1.5 text-xs font-bold text-[#fef3c7] ring-1 ring-[#d4a34b]/60 hover:bg-[#1d543f] disabled:opacity-50 cursor-pointer"
-          >
-            {lookupLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Search className="h-3.5 w-3.5" />}
-            Find Real Game
-          </button>
-        </form>
-
-        {lookupError && (
-          <div className="rounded-lg border border-amber-400/40 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
-            {lookupError}
-          </div>
-        )}
-
-        {lookupResult && (
-          <div className="space-y-2 rounded-lg border border-white/10 bg-black/30 p-3">
-            <p className="text-xs leading-relaxed text-slate-200 whitespace-pre-wrap">{lookupResult.summary}</p>
-            {lookupResult.sources.length > 0 && (
-              <div className="flex flex-wrap gap-2 pt-1">
-                {lookupResult.sources.map((s) => (
-                  <a
-                    key={s.url}
-                    href={s.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 rounded bg-white/10 px-2 py-1 text-[10px] text-amber-200 hover:bg-white/20"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    {s.title || s.url}
-                  </a>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
     </div>
   );
 }

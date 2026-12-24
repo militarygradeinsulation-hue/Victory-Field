@@ -39,14 +39,14 @@ interface IndyAiHubPanelProps {
 const PERSONA_META: Record<ChatPersona, { label: string; desc: string; prompts: string[] }> = {
   concierge: {
     label: 'Ballpark Concierge',
-    desc: 'Seating, Left-Field Lawn, Sun King Landing & downtown landmarks',
+    desc: 'Seating, Left-Field Lawn, The Landing & downtown landmarks',
     prompts: [
       'Where should a family sit for evening shade at Victory Field?',
       'Best route from Lucas Oil Stadium or Canal Walk to the gates?',
     ],
   },
   historian: {
-    label: 'Indians Historian',
+    label: 'Ballpark Historian',
     desc: 'Bush Stadium heritage, 1996 opening night & iconic Victory Field games',
     prompts: [
       'Tell me about Paul Skenes throwing 102.1 mph at Victory Field.',
@@ -58,7 +58,7 @@ const PERSONA_META: Record<ChatPersona, { label: string; desc: string; prompts: 
     desc: 'Attendance pricing, W. Maryland St traffic flow & concourse strategy',
     prompts: [
       'How should we handle a sudden W. Maryland St construction bottleneck?',
-      'How do Gen Con or Indy 500 weekends affect Indians ticket pricing?',
+      'How do Gen Con or Indy 500 weekends affect ballpark ticket pricing?',
     ],
   },
 };
@@ -497,14 +497,14 @@ export function IndyAiHubPanel({
       {subTab === 'search' && (
         <div className="space-y-3 rounded-xl border border-white/10 bg-white/5 p-3.5">
           <div className="text-xs text-slate-300">
-            Search verified current facts about the Indianapolis Indians, Victory Field promotions, or downtown Indianapolis attractions.
+            Search verified current facts about Victory Field, ballpark promotions, or downtown Indianapolis attractions.
           </div>
           <form onSubmit={runWebSearch} className="flex flex-wrap gap-2">
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="e.g. 'Indianapolis Indians Triple-A affiliation and Bush Stadium history'"
+              placeholder="e.g. 'Victory Field opening day 1996 and Bush Stadium history'"
               className="min-w-[220px] flex-1 rounded-lg border border-white/15 bg-black/35 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-[#d4a34b] focus:outline-none"
             />
             <button

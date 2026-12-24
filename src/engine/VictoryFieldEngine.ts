@@ -2,10 +2,6 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { loadScan, SCANS } from './scans';
 import { CAMERA_PRESETS } from '../data/parkData';
 import type {
@@ -46,6 +42,14 @@ import { DUEL_ARSENAL, DUEL_LINEUP, QUICK_PITCHER, type CareerLevel } from '../d
 import { INDIANAPOLIS_LANDMARKS } from '../data/landmarks';
 import { TRUE_SCALE_PLAZA_Y } from '../data/trueScalePark';
 import type { HistoricalGame, HistoricalPlayEvent } from '../data/historicalGames';
+import { PostFX, type FxLevel } from './postfx';
+import { CinematicDirector, CUTSCENES, BROADCAST_CAMS } from './cinematics';
+import { Fireworks } from './fireworks';
+import { MiniGames, type MiniGameKind, type MiniGameState } from './miniGames';
+import type { MusicTrackId } from './audio';
+
+export type GraphicsSetting = 'auto' | 'low' | 'high' | 'ultra';
+export type GameEventKind = 'pitch' | 'swing' | 'hit' | 'homerun' | 'throw' | 'catch' | 'run' | 'finished' | 'inning';
 
 export interface EngineCallbacks {
   onGameUpdate: (state: GameSnapshot) => void;
@@ -76,6 +80,10 @@ export interface EngineCallbacks {
   onCareerFinished?: (result: { levelId: string; won: boolean; stars: number; objectives: { label: string; done: boolean }[] }) => void;
   onContextLost?: () => void;
   onContextRestored?: () => void;
+  onMiniGameUpdate?: (state: MiniGameState) => void;
+  /** a cutscene started (id + caption) or ended (null) */
+  onCutscene?: (id: CutsceneId | null, caption: string | null) => void;
+  onGameEvent?: (kind: GameEventKind) => void;
 }
 
 const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
@@ -119,32 +127,6 @@ interface ConfettiParticle {
   life: number;
 }
 
-interface FireworkRocket {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  targetY: number;
-  colorHex: number;
-  delay: number;
-  exploded: boolean;
-}
-
-interface FireworkSpark {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  r: number;
-  g: number;
-  b: number;
-  life: number;
-  maxLife: number;
-}
 
 const TARGET_BLITZ_SPOTS: { name: string; x: number; z: number; radius: number }[] = [
   { name: 'Left Field Alley', x: -130, z: -235, radius: 36 },
@@ -158,9 +140,26 @@ export class VictoryFieldEngine {
   private container: HTMLElement;
   private callbacks: EngineCallbacks;
   private isSoftwareGl: boolean;
+  /** Phones, tablets, low-memory devices, or a device that already lost its GPU context once. */
+  private lowPower = false;
+  private lostFallbackTimer: number | null = null;
+  private qualitySharp = true;
+  private postfx!: PostFX;
+  private director!: CinematicDirector;
+  private fireworks!: Fireworks;
+  private mini!: MiniGames;
+  private graphics: GraphicsSetting = 'auto';
+  private cutscenesOn = true;
+  private wetness = 0;
+  private wetMats: { m: THREE.MeshStandardMaterial; r: number; e: number; c: THREE.Color }[] = [];
+  private wetScanAt = 0;
+  private pendingCutscene: { id: CutsceneId; label: string } | null = null;
+  private lastWalkupPa = -1;
+  private derbyClock = 0;
+  private hrCutPending = false;
+  private skill = { batting: 1, pitching: 1, fielding: 1 };
+  private blimpOrbit = false;
   private renderer: THREE.WebGLRenderer;
-  private composer: EffectComposer | null = null;
-  private bloomPass: UnrealBloomPass | null = null;
   private qualityMode: 'sharp' | 'fast' = 'sharp';
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -241,7 +240,7 @@ export class VictoryFieldEngine {
   private runnerT = 0;
   private lastScoreboardPush = -10;
 
-  // Crowd & Rowdie animations
+  // Crowd & Hoot animations
   private waveProgress = -1; // -1 inactive, 0..1 active sweep
   private cheerTimer = 0;
   private rowdieCelebrateTimer = 0;
@@ -288,7 +287,7 @@ export class VictoryFieldEngine {
   private kidResultTimer = 0;
   /** acceleration-limited movement for fielders and the batter-runner (no sliding, no snapping) */
   private movers = new Map<string, { vx: number; vz: number }>();
-  private runPath: { pts: THREE.Vector3[]; seg: number; speed: number; maxSpeed: number } | null = null;
+  private runPath: { pts: THREE.Vector3[]; seg: number; speed: number; maxSpeed: number; slid?: boolean; closePlay?: boolean } | null = null;
   private ballReturn: { t: number; from: THREE.Vector3 } | null = null;
   private pitchReleased = false;
   private aiCheckDone = false;
@@ -298,7 +297,7 @@ export class VictoryFieldEngine {
   private turbo = typeof window !== 'undefined' ? Math.max(1, Math.min(12, Number(new URLSearchParams(window.location.search).get('turbo')) || 1)) : 1;
   private chaserThrew = false;
   private lastCallKind = '';
-  private motionSim: { landX: number; landZ: number } | null = null;
+  private motionSim: { landX: number; landZ: number; carry?: number } | null = null;
   private kidSwung = false;
   private kidSwingTimer = 0;
   private lastKidEmit = 0;
@@ -346,26 +345,10 @@ export class VictoryFieldEngine {
   private replayDuration = 3.2;
   private replaySavedPreset: CameraPresetId = 'aerial';
   private replayShot = -1;
-  private introSweep = -1; // -1 inactive, else seconds elapsed
-  private introSweepDuration = 5.6;
 
-  // Cutscene director + 3D sky fireworks + Target Blitz 3D beacon ring
-  private activeCutscene: {
-    id: CutsceneId;
-    label: string;
-    elapsed: number;
-    duration: number;
-    restorePreset: CameraPresetId;
-    keys: { pos: [number, number, number]; tgt: [number, number, number]; fov: number }[];
-  } | null = null;
+  // Target Blitz 3D beacon ring
   private targetRingGroup!: THREE.Group;
   private targetRingSpotIdx = 2;
-  private fireworksPoints!: THREE.Points;
-  private fireworksPosAttr!: THREE.BufferAttribute;
-  private fireworksColAttr!: THREE.BufferAttribute;
-  private fireworkRockets: FireworkRocket[] = [];
-  private fireworkSparks: FireworkSpark[] = [];
-  private readonly maxFireworkSparks = 220;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -389,18 +372,45 @@ export class VictoryFieldEngine {
       creationBlockedReason = (e as WebGLContextEvent).statusMessage || 'WebGL context blocked';
     };
     canvas.addEventListener('webglcontextcreationerror', onCreationError, { once: true });
-    const glOpts: WebGLContextAttributes = {
+    // Phones, tablets, low-memory devices, or a device that already lost its GPU context once
+    this.lowPower = (() => {
+      try {
+        const touch = window.matchMedia?.('(pointer: coarse)').matches || navigator.maxTouchPoints > 1;
+        const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+        const lostBefore = window.localStorage?.getItem('vf-gfx-low') === '1';
+        return touch || mem <= 4 || lostBefore;
+      } catch {
+        return false;
+      }
+    })();
+    const baseOpts: WebGLContextAttributes = {
       alpha: false,
       depth: true,
       stencil: false,
-      antialias: true,
       premultipliedAlpha: true,
       preserveDrawingBuffer: false,
       powerPreference: 'default',
       failIfMajorPerformanceCaveat: false,
     };
-    const initialGl = (canvas.getContext('webgl2', glOpts) ||
-      canvas.getContext('webgl', glOpts)) as WebGLRenderingContext | null;
+    // MSAA is fixed when the context is made, so low-power devices never ask for it
+    const attempts = (
+      [
+        ['webgl2', { ...baseOpts, antialias: true }],
+        ['webgl2', { ...baseOpts, antialias: false }],
+        ['webgl', { ...baseOpts, antialias: true }],
+        ['webgl', { ...baseOpts, antialias: false }],
+      ] as Array<[string, WebGLContextAttributes]>
+    ).filter(([, o]) => !(this.lowPower && o.antialias));
+    let initialGl: WebGLRenderingContext | null = null;
+    let acquiredAntialias = false;
+    for (const [kind, opts] of attempts) {
+      const ctx = canvas.getContext(kind, opts) as WebGLRenderingContext | null;
+      if (ctx) {
+        initialGl = ctx;
+        acquiredAntialias = Boolean(opts.antialias);
+        break;
+      }
+    }
     canvas.removeEventListener('webglcontextcreationerror', onCreationError);
     if (!initialGl) {
       throw new Error(`WEBGL_UNAVAILABLE: ${creationBlockedReason || 'No WebGL context available'}`);
@@ -420,14 +430,14 @@ export class VictoryFieldEngine {
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       context: initialGl,
-      antialias: !this.isSoftwareGl,
+      antialias: acquiredAntialias && !this.isSoftwareGl,
       powerPreference: 'default',
     });
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.94; // Balanced, soft, glare-free exposure
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.75));
+    this.renderer.setPixelRatio(this.pickPixelRatio(w, h, true));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -456,8 +466,7 @@ export class VictoryFieldEngine {
     this.controls.update();
     this.controls.addEventListener('start', () => {
       this.camTransitioning = false;
-      this.introSweep = -1;
-      if (this.activeCutscene) this.stopCutscene(false);
+      if (this.director?.isCutscene) this.director.skip();
       this.userManualHold = true;
       this.specBallCamActive = false;
       this.followBallCamera = false;
@@ -468,23 +477,15 @@ export class VictoryFieldEngine {
     });
     this.controls.autoRotateSpeed = 0.7;
 
-    if (!this.isSoftwareGl) {
-      try {
-        this.composer = new EffectComposer(this.renderer);
-        this.composer.addPass(new RenderPass(this.scene, this.camera));
-        this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.28, 0.42, 0.89);
-        this.composer.addPass(this.bloomPass);
-        this.composer.addPass(new OutputPass());
-      } catch {
-        this.composer = null;
-        this.bloomPass = null;
-      }
-    }
-
     const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
     this.buildSkyAndLights();
     this.buildWeatherSystems();
+
+    this.postfx = new PostFX(this.renderer, this.scene, this.camera);
+    this.director = new CinematicDirector(this.camera, this.controls);
+    this.fireworks = new Fireworks(() => this.lowPower);
+    this.scene.add(this.fireworks.group);
 
     this.field = buildField(maxAniso);
     this.stadium = buildStadiumBowl(maxAniso);
@@ -517,6 +518,21 @@ export class VictoryFieldEngine {
     (this.actors.crowd.heads.material as THREE.Material).visible = false;
     this.rigs = new RiggedPlayers(this.actors.players, `${import.meta.env.BASE_URL}models/ballplayer.glb`);
     this.physics = new BaseballPhysics(this.field.wallPoints);
+    this.mini = new MiniGames({
+      camera: this.camera,
+      controls: this.controls,
+      players: this.actors.players as unknown as Record<string, import('./geometry/actors').PlayerRig>,
+      ball: this.actors.baseball,
+      ballShadow: this.field.ballShadow,
+      physics: this.physics,
+      audio: this.audio,
+      play: (role, clip) => this.rigs?.play(role, clip),
+      flyTo: (pos, target, fov, dur) => this.director.flyTo(pos, target, this.getResponsiveFov(fov, this.camera.aspect), dur),
+      emit: (st) => this.callbacks.onMiniGameUpdate?.(st),
+      event: (k) => this.callbacks.onGameEvent?.(k),
+      skill: () => this.skill,
+    });
+    this.applyGraphics();
 
     this.scene.add(
       this.skyline.group,
@@ -666,33 +682,7 @@ export class VictoryFieldEngine {
     this.targetRingGroup.visible = false;
     this.scene.add(this.targetRingGroup);
 
-    // 3D Sky Fireworks Points Buffer
-    const fwPos = new Float32Array(this.maxFireworkSparks * 3);
-    const fwCol = new Float32Array(this.maxFireworkSparks * 3);
-    for (let i = 0; i < this.maxFireworkSparks; i++) {
-      fwPos[i * 3 + 1] = -999;
-      this.fireworkSparks.push({ x: 0, y: -999, z: 0, vx: 0, vy: 0, vz: 0, r: 1, g: 1, b: 1, life: 0, maxLife: 1 });
-    }
-    const fwGeo = new THREE.BufferGeometry();
-    this.fireworksPosAttr = new THREE.BufferAttribute(fwPos, 3);
-    this.fireworksColAttr = new THREE.BufferAttribute(fwCol, 3);
-    fwGeo.setAttribute('position', this.fireworksPosAttr);
-    fwGeo.setAttribute('color', this.fireworksColAttr);
-    this.fireworksPoints = new THREE.Points(
-      fwGeo,
-      new THREE.PointsMaterial({
-        size: 7.5,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.fireworksPoints.frustumCulled = false;
-    this.scene.add(this.fireworksPoints);
-
-    // Gather raycast interactive targets (priority: venues/dugouts/Rowdie -> players -> seats -> field)
+    // Gather raycast interactive targets (priority: venues/dugouts/Hoot -> players -> seats -> field)
     this.venues.interactiveTargets.forEach((t) => this.clickables.push(t));
     this.field.interactiveTargets.forEach((t) => {
       if (t.type !== 'field') this.clickables.push(t);
@@ -700,12 +690,12 @@ export class VictoryFieldEngine {
     this.clickables.push({
       mesh: this.actors.rowdie.hitbox,
       type: 'rowdie',
-      name: 'Rowdie the Mascot',
+      name: 'Hoot the Mascot',
     });
 
     const roleLabels: Record<string, string> = {
-      pitcher: 'Indians Pitcher',
-      catcher: 'Indians Catcher',
+      pitcher: 'Indy Pitcher',
+      catcher: 'Indy Catcher',
       firstBase: 'First Baseman',
       secondBase: 'Second Baseman',
       shortstop: 'Shortstop',
@@ -715,6 +705,8 @@ export class VictoryFieldEngine {
       rightField: 'Right Fielder',
       batter: 'Batter at the Plate',
       runner1: 'Runner on First',
+      runner2: 'Runner on Second',
+      runner3: 'Runner on Third',
       umpire: 'Home Plate Umpire',
     };
     const hitboxGeo = new THREE.CylinderGeometry(2.6, 2.6, 8.2, 8);
@@ -903,7 +895,7 @@ export class VictoryFieldEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
     this.sunLight.position.set(-340, 260, 180);
     this.sunLight.castShadow = !this.isSoftwareGl;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(this.lowPower ? 1024 : 2048, this.lowPower ? 1024 : 2048);
     this.sunLight.shadow.camera.near = 40;
     this.sunLight.shadow.camera.far = 1400;
     const d = 440;
@@ -991,21 +983,23 @@ export class VictoryFieldEngine {
       this.camera.fov = this.camGoalFov;
     }
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.pickPixelRatio(w, h, this.qualitySharp));
     this.renderer.setSize(w, h);
-    if (this.composer) {
-      this.composer.setSize(w, h);
-      this.bloomPass?.resolution.set(w, h);
-    }
+    this.postfx?.setSize(w, h);
   };
 
   private handleKeyDown = (e: KeyboardEvent) => {
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-    this.keysPressed.add(e.code);
-    this.introSweep = -1;
-    if (e.code === 'Escape' && this.activeCutscene) {
-      this.stopCutscene(true);
+    if (this.mini?.active) {
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (!e.repeat) this.mini.key(e.code, true);
       return;
     }
+    if (this.director?.isCutscene && (e.code === 'Escape' || e.code === 'Enter')) {
+      this.skipCutscene();
+      return;
+    }
+    this.keysPressed.add(e.code);
     if (e.code === 'Space') {
       e.preventDefault();
       if (this.kidGame.active) {
@@ -1020,6 +1014,7 @@ export class VictoryFieldEngine {
 
   private handleKeyUp = (e: KeyboardEvent) => {
     this.keysPressed.delete(e.code);
+    this.mini?.key(e.code, false);
   };
 
   private handlePointerDown = (e: PointerEvent) => {
@@ -1031,6 +1026,11 @@ export class VictoryFieldEngine {
     const dy = e.clientY - this.pointerDownPos.y;
     if (dx * dx + dy * dy > 36) return; // drag, not click
 
+    if (this.director.isCutscene) {
+      this.skipCutscene();
+      return;
+    }
+    if (this.mini.active) return;
     // In batting mode, tapping anywhere on the 3D field pitches or swings directly!
     if (this.kidGame.active) {
       if (this.kidGame.phase === 'pitching') this.swingKidBat();
@@ -1111,24 +1111,360 @@ export class VictoryFieldEngine {
     }
   };
 
+  /**
+   * Keep the drawing buffer inside what the GPU can hold. A tablet at devicePixelRatio 2 renders
+   * ~11M pixels plus shadows, which makes mobile GPUs drop the context (and the app fall back to 2D).
+   */
+  private pickPixelRatio(w: number, h: number, sharp: boolean) {
+    if (this.isSoftwareGl) return 1;
+    const dpr = window.devicePixelRatio || 1;
+    const budget = this.lowPower ? (sharp ? 2.4e6 : 1.4e6) : sharp ? 8.3e6 : 3.7e6;
+    const fit = Math.sqrt(budget / Math.max(1, w * h));
+    return Math.max(0.6, Math.min(dpr, this.lowPower ? 1.5 : 2, fit));
+  }
+
+  /** After a GPU context loss, run lighter from then on so it does not happen again. */
+  private enterLowPower() {
+    this.lowPower = true;
+    try {
+      window.localStorage?.setItem('vf-gfx-low', '1');
+    } catch {
+      // storage blocked
+    }
+  }
+
   private handleContextLost = (e: Event) => {
     e.preventDefault();
     if (this.contextLost) return;
     this.contextLost = true;
+    this.enterLowPower();
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
-    this.callbacks.onContextLost?.();
+    // The browser usually gives the context back within a moment; only show the 2D view if it doesn't.
+    if (this.lostFallbackTimer !== null) window.clearTimeout(this.lostFallbackTimer);
+    this.lostFallbackTimer = window.setTimeout(() => {
+      this.lostFallbackTimer = null;
+      if (this.contextLost && !this.disposed) this.callbacks.onContextLost?.();
+    }, 4000);
   };
 
   private handleContextRestored = () => {
     if (this.disposed) return;
     this.contextLost = false;
+    if (this.lostFallbackTimer !== null) {
+      window.clearTimeout(this.lostFallbackTimer);
+      this.lostFallbackTimer = null;
+    }
+    const cw = Math.max(1, this.container.clientWidth);
+    const ch = Math.max(1, this.container.clientHeight);
+    this.renderer.setPixelRatio(this.pickPixelRatio(cw, ch, true));
+    this.renderer.setSize(cw, ch);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.map?.dispose();
+    this.sunLight.shadow.map = null;
     this.rebuildEnvironmentMap();
     this.renderer.shadowMap.needsUpdate = true;
+    this.applyGraphics(true);
     this.clock.getDelta();
     this.callbacks.onContextRestored?.();
     this.tick();
   };
+
+  // --- GRAPHICS, CUTSCENES, BROADCAST CAMERAS, MINI-GAMES ---
+
+  /** Auto picks Low on phones/tablets and software GL, High elsewhere. Low power always caps effects. */
+  public setGraphicsLevel(level: GraphicsSetting) {
+    this.graphics = level;
+    this.applyGraphics();
+  }
+
+  public getGraphicsInfo(): { setting: GraphicsSetting; effective: FxLevel; lowPower: boolean } {
+    return { setting: this.graphics, effective: this.postfx.getLevel(), lowPower: this.lowPower };
+  }
+
+  private applyGraphics(force = false) {
+    // ?fxforce lets a test browser on software GL render the full chain
+    const fxForce = typeof window !== "undefined" && /[?&]fxforce\b/.test(window.location.search);
+    const cap: FxLevel = !fxForce && (this.isSoftwareGl || this.lowPower) ? 'low' : 'ultra';
+    const want: FxLevel = this.graphics === 'auto' ? (cap === 'low' ? 'low' : 'high') : this.graphics;
+    const order: FxLevel[] = ['low', 'high', 'ultra'];
+    const eff = order[Math.min(order.indexOf(want), order.indexOf(cap))];
+    if (force) this.postfx.dispose();
+    if (force) (this.postfx as unknown as { level: string }).level = '';
+    this.postfx.setLevel(eff);
+    if (!this.isSoftwareGl) {
+      const map = eff === 'ultra' ? 4096 : eff === 'high' ? 2048 : 1024;
+      if (this.sunLight.shadow.mapSize.x !== map) {
+        this.sunLight.shadow.mapSize.set(map, map);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+      this.renderer.shadowMap.type = eff === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    }
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.postfx.setSize(w, h);
+  }
+
+  public setCutscenesEnabled(on: boolean) {
+    this.cutscenesOn = on;
+    if (!on && this.director.isCutscene) this.skipCutscene();
+  }
+
+  public isCutscenePlaying() {
+    return this.director.isCutscene;
+  }
+
+  /**
+   * One cutscene system: broadcast sweeps (opening flyover, home run showcase, fireworks finale,
+   * sellout sweep) and game-flow scenes (walk-up, home run replay, inning flyby, recap) all play
+   * as spline shots through the cinematic director. All are skippable.
+   */
+  public playCutscene(id: CutsceneId, label = '') {
+    if (this.replayActive) this.stopInstantReplay();
+    this.camTransitioning = false;
+    this.userManualHold = false;
+    if (this.controls.autoRotate) {
+      this.controls.autoRotate = false;
+      this.callbacks.onAutoRotateChanged?.(false);
+    }
+    const restorePreset: CameraPresetId = this.kidGame.active ? 'homeplate' : this.activePreset;
+    const broadcast = id === 'opening_flyover' || id === 'homerun_showcase' || id === 'fireworks_finale' || id === 'sellout_sweep';
+    const done = () => {
+      this.callbacks.onCutscene?.(null, null);
+      this.callbacks.onCutsceneChanged?.(null);
+      if (this.kidGame.active) this.returnCameraToPlate();
+      else if (broadcast) this.setCameraPreset(restorePreset);
+    };
+    const caption = (c: string | null) => this.callbacks.onCutscene?.(c === null ? null : id, c);
+    let shots: ReturnType<typeof CUTSCENES.intro>;
+    if (id === 'opening_flyover') {
+      shots = CUTSCENES.keyframes(
+        [
+          { pos: [-340, 270, 410], tgt: [0, 32, -160], fov: 44 },
+          { pos: [120, 110, -290], tgt: [0, 14, -70], fov: 48 },
+          { pos: [-22, 26, -135], tgt: [0, 8, 0], fov: 50 },
+          { pos: [0, 10, 42], tgt: [0, 14, -220], fov: 52 },
+        ],
+        6.4,
+        label || 'Broadcast opening overflight',
+      );
+      this.audio.playCutsceneSwoosh();
+    } else if (id === 'homerun_showcase') {
+      shots = CUTSCENES.keyframes(
+        [
+          { pos: [8, 12, 26], tgt: [0, 26, -240], fov: 52 },
+          { pos: [-45, 78, -220], tgt: [0, 24, -360], fov: 50 },
+          { pos: [65, 115, -420], tgt: [0, 16, -90], fov: 46 },
+          { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
+        ],
+        5.6,
+        label || 'Home run ballpark sweep',
+      );
+      this.audio.playCutsceneSwoosh();
+      this.triggerAction('homerun');
+    } else if (id === 'fireworks_finale') {
+      shots = CUTSCENES.keyframes(
+        [
+          { pos: [0, 34, 150], tgt: [0, 115, -340], fov: 54 },
+          { pos: [-140, 72, 110], tgt: [20, 130, -340], fov: 52 },
+          { pos: [145, 84, 95], tgt: [-25, 125, -350], fov: 50 },
+          { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
+        ],
+        7.4,
+        label || 'Postgame fireworks finale',
+      );
+      this.audio.playCutsceneSwoosh();
+      this.spawnFireworksShow(9);
+      this.cheerTimer = 7.0;
+    } else if (id === 'sellout_sweep') {
+      shots = CUTSCENES.keyframes(
+        [
+          { pos: [-335, 74, -520], tgt: [25, 42, -140], fov: 48 },
+          { pos: [185, 92, 165], tgt: [0, 18, -120], fov: 48 },
+          { pos: [0, 82, 168], tgt: [0, 12, -165], fov: 45 },
+          { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
+        ],
+        6.8,
+        label || 'Sellout night showcase',
+      );
+      this.audio.playCutsceneSwoosh();
+      this.spawnFireworksShow(6);
+      this.waveProgress = 0;
+    } else if (id === 'intro') {
+      shots = CUTSCENES.intro();
+    } else if (id === 'walkup') {
+      const b = this.actors.players.batter;
+      shots = CUTSCENES.walkup(b ? b.group.position : new THREE.Vector3(-3.6, 0, 0), label || this.playerName);
+      this.audio.playWalkupRiff(Math.max(0, this.kidGame.stats?.pa ?? 0));
+    } else if (id === 'homerun') {
+      const land = this.motionSim ? new THREE.Vector3(this.motionSim.landX, 0, this.motionSim.landZ) : new THREE.Vector3(0, 0, -420);
+      shots = CUTSCENES.homerun(() => this.actors.baseball.position, land);
+    } else if (id === 'inning') {
+      this.stadium.scoreboardGroup.updateWorldMatrix(true, false);
+      const sb = new THREE.Vector3();
+      this.stadium.scoreboardGroup.getWorldPosition(sb);
+      shots = CUTSCENES.inning(sb.add(new THREE.Vector3(0, 30, 0)), label);
+      this.audio.playPaChime();
+    } else {
+      shots = CUTSCENES.recap(label);
+    }
+    this.director.play(shots, { id, skippable: true, onDone: done, onCaption: caption });
+    const first = shots[0]?.caption ?? label;
+    this.callbacks.onCutscene?.(id, first);
+    this.callbacks.onCutsceneChanged?.(id, first);
+  }
+  public skipCutscene() {
+    this.director.skip();
+  }
+
+  private menuLoop = false;
+  /** Live flyover behind the title screen; loops until stopped. */
+  public startMenuFlyover() {
+    this.menuLoop = true;
+    const loop = () => {
+      if (!this.menuLoop) return;
+      this.director.play(CUTSCENES.menu(), { id: 'intro', skippable: false, onDone: (skipped) => !skipped && loop() });
+    };
+    loop();
+  }
+
+  public stopMenuFlyover() {
+    if (!this.menuLoop) return;
+    this.menuLoop = false;
+    this.director.cancel();
+    if (this.kidGame.active) this.returnCameraToPlate();
+    else if (!this.mini.active) this.setCameraPreset('aerial');
+  }
+
+  public setBroadcastCam(id: string) {
+    this.blimpOrbit = false;
+    this.controls.autoRotate = false;
+    if (id === 'follow') {
+      this.setFollowBallMode(true);
+      return;
+    }
+    const cam = BROADCAST_CAMS[id];
+    if (!cam) {
+      this.setCameraPreset(id as CameraPresetId);
+      return;
+    }
+    this.camTransitioning = false;
+    this.director.flyTo(cam.pos, cam.target, this.getResponsiveFov(cam.fov, this.camera.aspect), id === 'blimp' ? 3.2 : 1.8, () => {
+      if (id === 'blimp' && !this.isSoftwareGl) {
+        this.controls.autoRotateSpeed = 0.25;
+        this.controls.autoRotate = true;
+        this.blimpOrbit = true;
+      }
+    });
+  }
+
+  public setUniformSet(id: string) {
+    this.rigs?.setUniformSet(id);
+  }
+
+  public setSkillLevels(levels: { batting: number; pitching: number; fielding: number }) {
+    this.skill = { ...levels };
+  }
+
+  public startMiniGame(kind: MiniGameKind) {
+    if (this.kidGame.active) this.exitKidGame();
+    this.strikeZoneGuide.visible = kind === 'pitchtarget';
+    this.mini.start(kind);
+  }
+
+  public stopMiniGame() {
+    if (!this.mini.active) return;
+    this.mini.stop();
+    this.strikeZoneGuide.visible = false;
+    this.setCameraPreset('aerial');
+  }
+
+  public miniFieldTarget(nx: number, nz: number) {
+    this.mini.setFieldTarget(nx, nz);
+  }
+  public miniDive() {
+    this.mini.dive();
+  }
+  public miniThrow(type: string, meter: number) {
+    this.mini.throwTarget(type, meter);
+  }
+  public miniRunTap() {
+    this.mini.runTap();
+  }
+  public miniRunTurn() {
+    this.mini.runTurn();
+  }
+
+  public setMusicTrack(track: MusicTrackId) {
+    this.audio.setMusicTrack(track);
+  }
+  public setMusicVolume(v: number) {
+    this.audio.setMusicVolume(v);
+  }
+  public setMusicIntensity(v: number) {
+    this.audio.setMusicIntensity(v);
+  }
+
+  public playUnlockChime() {
+    this.audio.playChime();
+  }
+
+  public fireworksShow(count = 6) {
+    this.spawnFireworksShow(count);
+  }
+  /** Derby is timed: two minutes, every homer scores its distance in feet. */
+  private updateDerbyClock(dt: number) {
+    const kg = this.kidGame;
+    if (!kg.active || kg.mode !== 'derby' || kg.paused || kg.phase === 'finished' || kg.timeLeft === undefined) return;
+    if (this.director.isCutscene) return;
+    this.derbyClock += dt;
+    if (this.derbyClock < 0.25) return;
+    kg.timeLeft = Math.max(0, kg.timeLeft - this.derbyClock);
+    this.derbyClock = 0;
+    if (kg.timeLeft <= 0) {
+      kg.pitchesLeft = 0;
+      if (kg.phase === 'ready') {
+        kg.phase = 'result';
+        this.kidResultTimer = 0.01;
+      }
+    }
+    if (this.elapsed - this.lastKidEmit > 0.25) {
+      this.lastKidEmit = this.elapsed;
+      this.callbacks.onKidGameUpdate?.({ ...kg });
+    }
+  }
+
+  /** Rain darkens and polishes the field and concrete; it dries off slowly after. */
+  private updateWetness(dt: number) {
+    const goal = this.weather === 'storm' ? 1 : this.weather === 'rain' ? 0.75 : this.weather === 'snow' ? 0.3 : 0;
+    const rate = goal > this.wetness ? 0.08 : 0.025;
+    const prev = this.wetness;
+    this.wetness += THREE.MathUtils.clamp(goal - this.wetness, -rate * dt, rate * dt);
+    if (this.elapsed - this.wetScanAt > 6 && this.wetMats.length < 4) {
+      this.wetScanAt = this.elapsed;
+      const seen = new Set<THREE.Material>();
+      const list: typeof this.wetMats = [];
+      [this.field.group, this.park.group].forEach((g) =>
+        g.traverse((o) => {
+          const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+          if (!m || Array.isArray(m) || seen.has(m) || !(m as THREE.MeshStandardMaterial).isMeshStandardMaterial || m.transparent || m.metalness > 0.5) return;
+          seen.add(m);
+          list.push({ m, r: m.roughness, e: m.envMapIntensity ?? 1, c: m.color.clone() });
+        }),
+      );
+      if (list.length > this.wetMats.length) this.wetMats = list;
+    }
+    if (Math.abs(prev - this.wetness) < 1e-4 && this.wetness !== goal) return;
+    if (Math.abs(prev - this.wetness) < 1e-4 && prev === goal && this.elapsed > 1) return;
+    const w = this.wetness;
+    for (const it of this.wetMats) {
+      it.m.roughness = it.r * (1 - 0.5 * w);
+      it.m.envMapIntensity = it.e * (1 + 0.9 * w);
+      it.m.color.copy(it.c).multiplyScalar(1 - 0.2 * w);
+    }
+  }
 
   // --- PUBLIC API ---
 
@@ -1402,17 +1738,17 @@ export class VictoryFieldEngine {
     this.qualityMode = mode;
     if (this.isSoftwareGl) return;
     const isSharp = mode === 'sharp';
-    this.renderer.setPixelRatio(isSharp ? Math.min(window.devicePixelRatio, 1.75) : 1);
+    this.qualitySharp = isSharp;
+    const cw0 = Math.max(1, this.container.clientWidth);
+    const ch0 = Math.max(1, this.container.clientHeight);
+    this.renderer.setPixelRatio(this.pickPixelRatio(cw0, ch0, isSharp));
     this.renderer.shadowMap.enabled = isSharp;
     this.sunLight.castShadow = isSharp;
     this.renderer.shadowMap.needsUpdate = true;
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(w, h);
-    if (this.composer) {
-      this.composer.setSize(w, h);
-      this.bloomPass?.resolution.set(w, h);
-    }
+    this.postfx.setSize(w, h);
   }
 
   public async setAudioEnabled(on: boolean) {
@@ -1515,172 +1851,15 @@ export class VictoryFieldEngine {
     this.playCutscene('opening_flyover');
   }
 
-  public playCutscene(id: CutsceneId): void {
-    if (this.replayActive) this.stopInstantReplay();
-    this.introSweep = -1;
-    this.camTransitioning = false;
-    this.userManualHold = false;
-    if (this.controls.autoRotate) {
-      this.controls.autoRotate = false;
-      this.callbacks.onAutoRotateChanged?.(false);
-    }
-
-    let label = 'Skyline Overflight';
-    let duration = 6.2;
-    let keys: { pos: [number, number, number]; tgt: [number, number, number]; fov: number }[] = [];
-
-    if (id === 'opening_flyover') {
-      label = 'Broadcast Opening Overflight';
-      duration = 6.4;
-      keys = [
-        { pos: [-340, 270, 410], tgt: [0, 32, -160], fov: 44 },
-        { pos: [120, 110, -290], tgt: [0, 14, -70], fov: 48 },
-        { pos: [-22, 26, -135], tgt: [0, 8, 0], fov: 50 },
-        { pos: [0, 10, 42], tgt: [0, 14, -220], fov: 52 },
-      ];
-    } else if (id === 'homerun_showcase') {
-      label = 'Home Run Ballpark Sweep';
-      duration = 5.6;
-      keys = [
-        { pos: [8, 12, 26], tgt: [0, 26, -240], fov: 52 },
-        { pos: [-45, 78, -220], tgt: [0, 24, -360], fov: 50 },
-        { pos: [65, 115, -420], tgt: [0, 16, -90], fov: 46 },
-        { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
-      ];
-      this.triggerAction('homerun');
-    } else if (id === 'fireworks_finale') {
-      label = 'Postgame Fireworks Finale';
-      duration = 7.4;
-      keys = [
-        { pos: [0, 34, 150], tgt: [0, 115, -340], fov: 54 },
-        { pos: [-140, 72, 110], tgt: [20, 130, -340], fov: 52 },
-        { pos: [145, 84, 95], tgt: [-25, 125, -350], fov: 50 },
-        { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
-      ];
-      this.spawnFireworksShow(9);
-      this.cheerTimer = 7.0;
-    } else {
-      label = 'Sellout Night Showcase';
-      duration = 6.8;
-      keys = [
-        { pos: [-335, 74, -520], tgt: [25, 42, -140], fov: 48 },
-        { pos: [185, 92, 165], tgt: [0, 18, -120], fov: 48 },
-        { pos: [0, 82, 168], tgt: [0, 12, -165], fov: 45 },
-        { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
-      ];
-      this.spawnFireworksShow(6);
-      this.waveProgress = 0;
-    }
-
-    this.activeCutscene = {
-      id,
-      label,
-      elapsed: 0,
-      duration,
-      restorePreset: this.kidGame.active ? 'homeplate' : this.activePreset,
-      keys,
-    };
-    this.audio.playCutsceneSwoosh();
-    this.callbacks.onCutsceneChanged?.(id, label);
+  /** Stop any cutscene now (the director restores the camera). */
+  public stopCutscene(_restoreCamera = true): void {
+    if (this.director.isCutscene) this.director.cancel();
   }
 
-  public stopCutscene(restoreCamera = true): void {
-    if (!this.activeCutscene) return;
-    const restore = this.activeCutscene.restorePreset;
-    this.activeCutscene = null;
-    this.callbacks.onCutsceneChanged?.(null);
-    if (restoreCamera) {
-      this.setCameraPreset(this.kidGame.active ? 'homeplate' : restore);
-    }
-  }
-
-  private updateIntroSweep(dt: number): boolean {
-    if (this.activeCutscene) {
-      if (this.replayActive) {
-        this.stopCutscene(false);
-        return false;
-      }
-      const cs = this.activeCutscene;
-      cs.elapsed += dt;
-      const frac = Math.min(1, cs.elapsed / cs.duration);
-      const segments = cs.keys.length - 1;
-      const seg = Math.min(segments - 1, Math.floor(frac * segments));
-      const local = frac * segments - seg;
-      const eased = local * local * (3 - 2 * local);
-      const a = cs.keys[seg];
-      const b = cs.keys[seg + 1];
-      this.camera.position.set(
-        a.pos[0] + (b.pos[0] - a.pos[0]) * eased,
-        a.pos[1] + (b.pos[1] - a.pos[1]) * eased,
-        a.pos[2] + (b.pos[2] - a.pos[2]) * eased,
-      );
-      this.controls.target.set(
-        a.tgt[0] + (b.tgt[0] - a.tgt[0]) * eased,
-        a.tgt[1] + (b.tgt[1] - a.tgt[1]) * eased,
-        a.tgt[2] + (b.tgt[2] - a.tgt[2]) * eased,
-      );
-      this.camera.fov = this.getResponsiveFov(a.fov + (b.fov - a.fov) * eased, this.camera.aspect);
-      this.camera.updateProjectionMatrix();
-      if (frac >= 1) {
-        this.stopCutscene(true);
-      }
-      return true;
-    }
-
-    if (this.introSweep < 0) return false;
-    if (this.kidGame.active || this.replayActive) {
-      this.introSweep = -1;
-      return false;
-    }
-    this.introSweep += dt;
-    const frac = Math.min(1, this.introSweep / this.introSweepDuration);
-    const keys = [
-      { pos: [-195, 168, 285], tgt: [5, 58, -280], fov: 46 },
-      { pos: [60, 78, -300], tgt: [0, 12, -80], fov: 50 },
-      { pos: [-14, 22, -150], tgt: [0, 8, -20], fov: 52 },
-      { pos: [0, 10, 42], tgt: [0, 14, -220], fov: 52 },
-    ];
-    const segments = keys.length - 1;
-    const seg = Math.min(segments - 1, Math.floor(frac * segments));
-    const local = frac * segments - seg;
-    const eased = local * local * (3 - 2 * local);
-    const a = keys[seg];
-    const b = keys[seg + 1];
-    this.camera.position.set(
-      a.pos[0] + (b.pos[0] - a.pos[0]) * eased,
-      a.pos[1] + (b.pos[1] - a.pos[1]) * eased,
-      a.pos[2] + (b.pos[2] - a.pos[2]) * eased,
-    );
-    this.controls.target.set(
-      a.tgt[0] + (b.tgt[0] - a.tgt[0]) * eased,
-      a.tgt[1] + (b.tgt[1] - a.tgt[1]) * eased,
-      a.tgt[2] + (b.tgt[2] - a.tgt[2]) * eased,
-    );
-    this.camera.fov = a.fov + (b.fov - a.fov) * eased;
-    this.camera.updateProjectionMatrix();
-    if (frac >= 1) {
-      this.introSweep = -1;
-      this.setCameraPreset('homeplate');
-    }
-    return true;
-  }
-
+  /** One fireworks system for every show (home runs, promos, cutscenes, celebrations). */
   public spawnFireworksShow(bursts = 7) {
-    const palette = [0xfacc15, 0xef4444, 0x38bdf8, 0x4ade80, 0xf472b6, 0xffffff];
-    for (let i = 0; i < bursts; i++) {
-      this.fireworkRockets.push({
-        x: (Math.random() - 0.5) * 340,
-        y: 12,
-        z: -375 - Math.random() * 110,
-        vx: (Math.random() - 0.5) * 18,
-        vy: 155 + Math.random() * 45,
-        vz: (Math.random() - 0.5) * 16,
-        targetY: 145 + Math.random() * 75,
-        colorHex: palette[i % palette.length],
-        delay: i * 0.42,
-        exploded: false,
-      });
-    }
+    this.audio.playFireworksLaunch();
+    this.fireworks.show(new THREE.Vector3(0, 0, -400), bursts, (delay) => window.setTimeout(() => this.audio.playFireworkBoom(), delay + 380));
   }
 
   public triggerInstantReplay(): boolean {
@@ -1694,9 +1873,9 @@ export class VictoryFieldEngine {
       );
       return false;
     }
+    if (this.director.active) this.director.cancel();
     this.replayActive = true;
     this.replayElapsed = 0;
-    this.introSweep = -1;
     this.replayDuration = Math.max(2.6, this.lastReplayPath.length * 0.045);
     this.replaySavedPreset = this.activePreset;
     this.replayShot = -1;
@@ -1802,8 +1981,8 @@ export class VictoryFieldEngine {
     this.cheerTimer = Math.max(this.cheerTimer, 4.5);
     this.audio.playOrganCharge();
     this.spawnConfetti(this.actors.rowdie.group.position);
-    this.gameState.lastCall = 'Rowdie fires the T-Shirt Cannon to the Crowd!';
-    this.gameState.crowdMood = 'Wild for Rowdie';
+    this.gameState.lastCall = 'Hoot fires the T-Shirt Cannon to the Crowd!';
+    this.gameState.crowdMood = 'Wild for Hoot';
     this.updateScoreboardTexture();
     this.callbacks.onGameUpdate({ ...this.gameState });
   }
@@ -1827,6 +2006,151 @@ export class VictoryFieldEngine {
 
   private getAimSprayDeg(aim: AimZone): number {
     return aim === 'lf' ? -27 : aim === 'rf' ? 27 : 0;
+  }
+
+  /** Umpire call: the voice plus the matching arm signal. */
+  private umpCall(kind: 'strike' | 'out' | 'safe') {
+    this.audio.playUmpireCall(kind);
+    this.rigs?.umpireCall(kind);
+  }
+
+  // ---------- base runners: leads, advances, tag-ups and slides ----------
+  private static readonly BASE_PTS = [
+    new THREE.Vector3(63.64, 0, -63.64),
+    new THREE.Vector3(0, 0, -127.28),
+    new THREE.Vector3(-63.64, 0, -63.64),
+    new THREE.Vector3(0, 0, 0),
+  ];
+  private static readonly RUNNER_ROLES = ['runner1', 'runner2', 'runner3'];
+  private runnerAt: (string | null)[] = [null, null, null];
+  private runnerMoves = new Map<string, { pts: THREE.Vector3[]; seg: number; delay: number; speed: number; to: number; slide: boolean; slid: boolean }>();
+  private runnersManaged = false;
+
+  /** Hide every runner and forget assignments (new game, new inning, leaving a game). */
+  private resetRunners() {
+    this.runnerAt = [null, null, null];
+    this.runnerMoves.clear();
+    for (const r of VictoryFieldEngine.RUNNER_ROLES) {
+      const rig = this.actors.players[r];
+      if (rig) rig.group.visible = false;
+    }
+  }
+
+  /** Runners advance on a hit (n bases) or a walk (forced runners only). */
+  private queueRunnerAdvance(before: [boolean, boolean, boolean], n: number, kind: 'hit' | 'walk') {
+    if (!this.kidGame.active) return;
+    const forced = [before[0], before[0] && before[1], before[0] && before[1] && before[2]];
+    for (let i = 2; i >= 0; i--) {
+      const role = this.runnerAt[i];
+      if (!before[i] || !role) continue;
+      const adv = kind === 'walk' ? (forced[i] ? 1 : 0) : n;
+      if (adv <= 0) continue;
+      const to = Math.min(3, i + adv);
+      const rig = this.actors.players[role];
+      const pts = [rig.group.position.clone()];
+      for (let b = i + 1; b <= to; b++) pts.push(VictoryFieldEngine.BASE_PTS[b].clone());
+      const close = kind === 'hit' && n < 4 && Math.random() < 0.65;
+      this.runnerMoves.set(role, { pts, seg: 0, delay: 0.12 + (2 - i) * 0.05, speed: kind === 'walk' ? 11 : n >= 4 ? 17 : 26, to, slide: close, slid: false });
+      this.runnerAt[i] = null;
+    }
+  }
+
+  /** Sac fly: the runner on third goes back to tag, waits for the catch, then races home and slides. */
+  private queueSacFly() {
+    const role = this.runnerAt[2];
+    if (!role) return;
+    const rig = this.actors.players[role];
+    const bag = VictoryFieldEngine.BASE_PTS[2];
+    this.runnerMoves.set(role, { pts: [rig.group.position.clone(), bag.clone(), VictoryFieldEngine.BASE_PTS[3].clone()], seg: 0, delay: 0, speed: 26, to: 3, slide: true, slid: false });
+    // hold on the bag until the ball is caught
+    this.runnerMoves.get(role)!.delay = -1.9;
+    this.runnerAt[2] = null;
+  }
+
+  private updateRunners(dt: number) {
+    const kg = this.kidGame;
+    if (!this.runnersManaged) {
+      this.runnersManaged = true;
+      this.resetRunners();
+    }
+    const P = VictoryFieldEngine.BASE_PTS;
+    const batter = this.actors.players.batter;
+    const batterHome = !batter || Math.hypot(batter.group.position.x, batter.group.position.z) < 12;
+    const incoming = new Set([...this.runnerMoves.values()].map((m) => m.to));
+    for (let i = 0; i < 3; i++) {
+      const role = this.runnerAt[i];
+      if (kg.bases[i] && !role && !incoming.has(i) && kg.phase === 'ready' && batterHome) {
+        const free = VictoryFieldEngine.RUNNER_ROLES.find((r) => !this.runnerAt.includes(r) && !this.runnerMoves.has(r));
+        const rig = free ? this.actors.players[free] : null;
+        if (free && rig) {
+          rig.group.position.copy(P[i]);
+          rig.group.visible = true;
+          this.movers.delete(free);
+          this.runnerAt[i] = free;
+          this.rigs?.setBase(free, 'ready');
+        }
+      } else if (!kg.bases[i] && role) {
+        this.actors.players[role].group.visible = false;
+        this.runnerAt[i] = null;
+      }
+    }
+    // runners on the move
+    for (const [role, m] of this.runnerMoves) {
+      const rig = this.actors.players[role];
+      rig.group.visible = true;
+      if (m.delay > 0) {
+        m.delay -= dt;
+        continue;
+      }
+      if (m.delay < 0) {
+        // tagging up: stand on the bag until the catch
+        this.moveToward(rig, m.pts[1].x, m.pts[1].z, dt, 10, 30);
+        rig.group.rotation.y = Math.atan2(-rig.group.position.x, -rig.group.position.z);
+        m.delay = Math.min(0, m.delay + dt);
+        if (m.delay === 0) m.seg = 1;
+        continue;
+      }
+      const to = m.pts[m.seg + 1];
+      if (!to) {
+        this.runnerMoves.delete(role);
+        if (m.to >= 3) {
+          rig.group.visible = false;
+        } else if (kg.bases[m.to]) {
+          this.runnerAt[m.to] = role;
+        } else {
+          rig.group.visible = false;
+        }
+        continue;
+      }
+      const last = m.seg + 1 === m.pts.length - 1;
+      const d = last ? this.moveToward(rig, to.x, to.z, dt, m.speed, 30) : Math.hypot(to.x - rig.group.position.x, to.z - rig.group.position.z);
+      if (!last) {
+        // round the bag without stopping
+        const sp = m.speed * dt;
+        const k = Math.min(1, sp / Math.max(0.01, d));
+        rig.group.position.x += (to.x - rig.group.position.x) * k;
+        rig.group.position.z += (to.z - rig.group.position.z) * k;
+        if (d - sp < 1.2) m.seg += 1;
+      } else {
+        if (m.slide && !m.slid && d < 9) {
+          m.slid = true;
+          this.rigs?.slide(role);
+        }
+        if (d < 0.25) m.seg += 1;
+      }
+    }
+    // leads: a primary lead between pitches, a secondary lead as the pitch is thrown
+    for (let i = 0; i < 3; i++) {
+      const role = this.runnerAt[i];
+      if (!role || this.runnerMoves.has(role)) continue;
+      const rig = this.actors.players[role];
+      const dir = P[i + 1].clone().sub(P[i]).normalize();
+      const lead = kg.phase === 'pitching' ? (i === 2 ? 12 : 16) : kg.phase === 'ready' ? (i === 2 ? 7 : 10) : 0;
+      const t = P[i].clone().addScaledVector(dir, lead);
+      this.moveToward(rig, t.x, t.z, dt, 9, 18);
+      // square up to the pitcher
+      rig.group.rotation.y = Math.atan2(0 - rig.group.position.x, -60.5 - rig.group.position.z);
+    }
   }
 
   private advanceBases(bases: [boolean, boolean, boolean], advance: number): { bases: [boolean, boolean, boolean]; runs: number } {
@@ -1919,8 +2243,9 @@ export class VictoryFieldEngine {
       hits: 0,
       streak: 0,
       stars: 0,
-      pitchesLeft: mode === 'derby' ? 10 : isTargets ? 12 : 99,
+      pitchesLeft: mode === 'derby' ? 999 : isTargets ? 12 : 99,
       totalPitches: isTargets ? 12 : 10,
+      timeLeft: mode === 'derby' ? 120 : undefined,
       inning: isClutch ? 9 : 1,
       totalInnings: isClutch ? 9 : 3,
       homeScore: isClutch ? 3 : 0,
@@ -1941,7 +2266,7 @@ export class VictoryFieldEngine {
             : isClutch
               ? 'Bottom 9th, Down 3–5 · Runners on 1st & 2nd · Walk it off!'
               : mode === 'derby'
-                ? 'Home Run Derby — aim LF/CF/RF & crush target rings!'
+                ? 'Home Run Derby: 2 minutes, every homer scores its distance in feet!'
                 : 'Play Ball! 3-inning game vs. Toledo — step up to bat!',
       lastDistanceFt: 0,
       lastExitVeloMph: 0,
@@ -1992,6 +2317,10 @@ export class VictoryFieldEngine {
     if (mode === 'duel') this.setupDuel(diff, null);
     this.dressPlayers();
     this.returnCameraToPlate(true);
+    this.derbyClock = 0;
+    this.lastWalkupPa = 0;
+    this.pendingCutscene = null;
+    if (this.cutscenesOn && (mode === 'match' || mode === 'derby' || mode === 'clutch')) window.setTimeout(() => this.kidGame.active && this.playCutscene('walkup'), 350);
     this.syncMatchToScoreboard();
     this.updateScoreboardTexture();
     this.audio.playWalkupRiff();
@@ -2089,6 +2418,16 @@ export class VictoryFieldEngine {
   }
 
   public exitKidGame() {
+    if (this.director.isCutscene && !this.menuLoop) this.director.cancel();
+    if (this.runnersManaged) {
+      this.resetRunners();
+      this.runnersManaged = false;
+      const r1 = this.actors.players.runner1;
+      if (r1) {
+        r1.group.visible = true;
+        r1.group.position.set(63.64, 0, -63.64);
+      }
+    }
     this.envLock = null;
     this.kidGame.active = false;
     this.dressPlayers();
@@ -2162,6 +2501,7 @@ export class VictoryFieldEngine {
     }
     this.startPitchFlight(pitch, kg.mode === 'practice' ? cfg.pitchDur * 1.18 : cfg.pitchDur);
     kg.lastBanner = `${Math.round(pitch.mph)} mph — read it and swing!`;
+    this.callbacks.onGameEvent?.('pitch');
     this.callbacks.onKidGameUpdate?.({ ...kg });
   }
 
@@ -2198,6 +2538,7 @@ export class VictoryFieldEngine {
     this.kidSwung = true;
     this.kidSwingTimer = 0.001;
     this.rigs?.play('batter', 'swing', 0.1);
+    this.callbacks.onGameEvent?.('swing');
 
     const center = (kg.sweetStart + kg.sweetEnd) / 2;
     const risp = kg.bases[1] || kg.bases[2];
@@ -2230,6 +2571,7 @@ export class VictoryFieldEngine {
     if (c.kind === 'whiff') {
       this.scheduleThrowBack();
       this.audio.playMittPop();
+      this.scheduleThrowBack();
       this.pushMark(pt, 'S');
       kg.streak = 0;
       kg.lastPoints = 0;
@@ -2259,7 +2601,7 @@ export class VictoryFieldEngine {
         .filter((pl) => pl.team === 'home' && pl.role !== 'catcher')
         .map((pl) => ({ role: pl.role, x: pl.homePos.x, z: pl.homePos.z }));
       const call = callPlay(c, sim, fielders);
-      this.motionSim = { landX: sim.landX, landZ: sim.landZ };
+      this.motionSim = { landX: sim.landX, landZ: sim.landZ, carry: sim.carry };
       this.lastCallKind = call.kind;
       this.chaserThrew = false;
       this.physics.launchCustom(c.ev, c.la, c.spray, c.backspin, c.sidespin);
@@ -2282,7 +2624,13 @@ export class VictoryFieldEngine {
     if (kg.phase !== 'finished' && !finished) {
       kg.phase = 'result';
       this.kidResultTimer = this.followBallCamera ? 3.6 : c.kind === 'inplay' ? 2.8 : 1.6;
+      if (this.hrCutPending) {
+        this.hrCutPending = false;
+        this.kidResultTimer = 7.2;
+        this.playCutscene('homerun');
+      }
     }
+    this.hrCutPending = false;
     if ((kg.mode === 'derby' || kg.mode === 'match') && kg.score > kg.bestScore) {
       kg.bestScore = kg.score;
       try {
@@ -2317,14 +2665,16 @@ export class VictoryFieldEngine {
         kg.abMarks = [];
         kg.outs += 1;
         let runs = 0;
+        if (/popped/.test(call.label)) this.catcherStands();
         if (kg.outs < 3 && kg.bases[2] && /flied/.test(call.label)) {
+          this.queueSacFly();
           kg.bases[2] = false;
           runs = 1;
           kg.homeScore += 1;
           if (st) st.rbi += 1;
         }
         kg.lastBanner = `${cap(call.label)}${runs ? ' — sac fly, run scores!' : ''} (${kg.outs} out${kg.outs === 1 ? '' : 's'})`;
-        this.audio.playUmpireCall('out');
+        this.umpCall('out');
         this.callbacks.onCommentary?.(`${cap(call.label)}.`, 'pbp');
         if (kg.outs >= 3) return this.handleInningEnd();
         if (runs) return this.checkWalkoff();
@@ -2354,11 +2704,23 @@ export class VictoryFieldEngine {
     kg.streak = bases === 4 ? kg.streak + 1 : 0;
     const mult = Math.min(3, 1 + Math.floor((Math.max(1, kg.streak) - 1) / 2));
     const basePts = kg.difficulty === 'pro' ? 500 : kg.difficulty === 'allstar' ? 350 : 250;
-    const pts = kg.mode === 'practice' ? 0 : bases === 4 ? basePts * mult : bases >= 2 ? 150 : 75;
+    const pts =
+      kg.mode === 'practice'
+        ? 0
+        : kg.mode === 'derby'
+          ? bases === 4
+            ? Math.round((this.motionSim?.carry ?? 400) * mult)
+            : 0
+          : bases === 4
+            ? basePts * mult
+            : bases >= 2
+              ? 150
+              : 75;
     kg.score += pts;
     kg.lastPoints = pts;
     if (this.isMatchLike()) {
       const res = this.advanceBases(kg.bases, bases);
+      this.queueRunnerAdvance([...kg.bases] as [boolean, boolean, boolean], bases, 'hit');
       kg.bases = res.bases;
       kg.homeScore += res.runs;
       if (st) st.rbi += res.runs;
@@ -2374,12 +2736,20 @@ export class VictoryFieldEngine {
     } else {
       kg.lastBanner =
         bases === 4
-          ? kg.mode === 'derby' && mult > 1
-            ? `HOME RUN! ${mult}x STREAK (${ev} mph)`
+          ? kg.mode === 'derby'
+            ? `HOME RUN! ${Math.round(this.motionSim?.carry ?? 0)} ft${mult > 1 ? ` · ${mult}x STREAK` : ''} (+${pts})`
             : `HOME RUN! (${ev} mph)`
           : `${cap(call.label)} (${ev} mph)`;
     }
+    this.callbacks.onGameEvent?.(bases === 4 ? 'homerun' : 'hit');
+    this.startBatterRun(bases);
     if (bases === 4) {
+      this.hrCutPending = this.cutscenesOn;
+      this.audio.playHomeRunStinger();
+      if (this.motionSim) {
+        const L = new THREE.Vector3(this.motionSim.landX, 0, this.motionSim.landZ);
+        this.fireworks.show(L.multiplyScalar(0.9), kg.mode === 'derby' ? 3 : 6, (delay) => window.setTimeout(() => this.audio.playFireworkBoom(), delay + 380));
+      }
       this.cheerTimer = 4.6;
       this.rowdieCelebrateTimer = 4.6;
       this.waveProgress = 0;
@@ -2410,7 +2780,9 @@ export class VictoryFieldEngine {
       kg.strikes = 0;
       kg.abMarks = [];
       let runs = 0;
+      if (/popped/.test(call.label)) this.catcherStands();
       if (kg.outs < 3 && kg.bases[2] && /flied/.test(call.label)) {
+        this.queueSacFly();
         kg.bases[2] = false;
         runs = 1;
         kg.awayScore += 1;
@@ -2426,6 +2798,7 @@ export class VictoryFieldEngine {
     this.audio.playBatCrack(bases === 4 ? 1 : 0.7);
     if (bases >= 2) this.audio.playBoo();
     const res = this.advanceBases(kg.bases, bases);
+    this.queueRunnerAdvance([...kg.bases] as [boolean, boolean, boolean], bases, 'hit');
     kg.bases = res.bases;
     kg.awayScore += res.runs;
     d.r += res.runs;
@@ -2491,6 +2864,7 @@ export class VictoryFieldEngine {
     if (kg.balls >= 4) {
       kg.balls = 0;
       kg.strikes = 0;
+      this.queueRunnerAdvance([...kg.bases] as [boolean, boolean, boolean], 1, 'walk');
       const runs = this.forceWalk();
       kg.homeScore += runs;
       if (kg.stats) {
@@ -2502,7 +2876,7 @@ export class VictoryFieldEngine {
       kg.abMarks = [];
       this.atBatPrev = undefined;
       kg.lastBanner = runs ? 'Ball four with the bases loaded — a run scores!' : 'Ball four. Take your base.';
-      this.audio.playUmpireCall('safe');
+      this.umpCall('safe');
       return this.checkWalkoff();
     }
     kg.lastBanner = `Ball ${kg.balls} (${kg.balls}-${kg.strikes})`;
@@ -2554,6 +2928,7 @@ export class VictoryFieldEngine {
     d.pitchCount += 1;
     d.fatigue = Math.max(0, (d.pitchCount - 25) / 40);
     d.target = { x: tx, y: ty };
+    this.callbacks.onGameEvent?.('throw');
     this.duelAiSwing = aiHitterSwing(d.batter, pitch, { balls: kg.balls, strikes: kg.strikes }, this.atBatPrev);
     this.duelSwingDone = false;
     const cfg = this.getDifficultyConfig(kg.difficulty);
@@ -2574,7 +2949,7 @@ export class VictoryFieldEngine {
       kg.strikes = 0;
       kg.balls = 0;
       kg.abMarks = [];
-      this.audio.playUmpireCall('out');
+      this.umpCall('out');
       this.audio.playCheer(0.7);
       this.cheerTimer = 2.4;
       kg.lastBanner = `STRIKEOUT! ${d.batter.name} ${looking ? 'is caught looking' : 'goes down swinging'} (${kg.outs} out${kg.outs === 1 ? '' : 's'})`;
@@ -2583,7 +2958,7 @@ export class VictoryFieldEngine {
       if (kg.outs >= 3) return this.duelInningEnd();
       return false;
     }
-    this.audio.playUmpireCall('strike');
+    this.umpCall('strike');
     kg.lastBanner = `${msg} (${kg.balls}-${kg.strikes})`;
     return false;
   }
@@ -2723,11 +3098,11 @@ export class VictoryFieldEngine {
       if (this.kidGame.outs >= 3) {
         return this.handleInningEnd();
       }
-      this.audio.playUmpireCall('out');
+      this.umpCall('out');
       this.kidGame.lastBanner = `STRIKE THREE! (${this.kidGame.outs} out${this.kidGame.outs > 1 ? 's' : ''})`;
       this.callbacks.onCommentary?.(`Strike three! Batter is out.`, 'pbp');
     } else {
-      this.audio.playUmpireCall('strike');
+      this.umpCall('strike');
       this.kidGame.lastBanner = `${msg} (${this.kidGame.balls}-${this.kidGame.strikes})`;
     }
     return false;
@@ -2748,6 +3123,8 @@ export class VictoryFieldEngine {
     kg.awayScore += awayRuns;
     kg.inning += 1;
     const opp = kg.opponent?.team ?? 'Toledo';
+    this.pendingCutscene = { id: 'inning', label: `Middle of the ${kg.inning}${this.ordinal(kg.inning)} · You ${kg.homeScore}, ${opp} ${kg.awayScore}` };
+    this.callbacks.onGameEvent?.('inning');
     kg.lastBanner =
       awayRuns > 0
         ? `3 outs! ${opp} scored ${awayRuns} — your half of the ${kg.inning}${this.ordinal(kg.inning)} is up!`
@@ -2768,9 +3145,17 @@ export class VictoryFieldEngine {
     const won = kg.homeScore > kg.awayScore;
     const opp = kg.opponent?.team ?? 'Toledo';
     kg.lastBanner = won
-      ? `${kg.mode === 'match' ? 'INDIANS WIN' : 'YOU WIN'} ${kg.homeScore}–${kg.awayScore}!`
+      ? `${kg.mode === 'match' ? 'INDY WINS' : 'YOU WIN'} ${kg.homeScore}–${kg.awayScore}!`
       : `Final: ${opp} ${kg.awayScore}–${kg.homeScore}`;
     if (this.careerLevel) this.finishCareer(won);
+    this.callbacks.onGameEvent?.('finished');
+    if (won) this.fireworksShow(8);
+    if (this.cutscenesOn) {
+      const label = kg.lastBanner;
+      window.setTimeout(() => {
+        if (this.kidGame.phase === 'finished') this.playCutscene('recap', label);
+      }, 1600);
+    }
     this.callbacks.onRoundFinished?.({
       mode: kg.mode,
       difficulty: kg.difficulty,
@@ -2788,7 +3173,7 @@ export class VictoryFieldEngine {
       this.rigs?.play('pitcher', 'celebrate');
       this.callbacks.onCommentary?.(
         kg.mode === 'match' || kg.mode === 'clutch'
-          ? `Indians win it ${kg.homeScore} to ${kg.awayScore} at Victory Field!`
+          ? `Indy wins it ${kg.homeScore} to ${kg.awayScore} at Victory Field!`
           : `That's the ballgame! ${kg.lastBanner}`,
         'pbp',
         true,
@@ -3050,6 +3435,7 @@ export class VictoryFieldEngine {
 
   private updateKidGameLoop(dt: number) {
     if (this.kidPaused) return;
+    this.updateRunners(dt);
     if (this.runPath && this.kidGame.phase === 'result') this.updateBatterRun(dt);
     const { pitcher, batter, leftField, centerField, rightField } = this.actors.players;
     this.physics.setWeather(this.weather, this.elapsed);
@@ -3085,6 +3471,13 @@ export class VictoryFieldEngine {
         ['firstBase', 'secondBase', 'shortstop', 'thirdBase', 'leftField', 'centerField', 'rightField'].forEach((r) => this.rigs?.nudge(r, 0.7, 0.5));
       }
       this.kidGame.timingProgress = Math.min(1.18, p);
+      if (!this.pitchReleased && this.kidPitchElapsed >= 0) {
+        this.pitchReleased = true;
+        this.audio.playPitchWhoosh();
+        // batter loads, fielders take their prep step
+        if (!this.kidSwung) this.rigs?.nudge('batter', -0.22, 0.32);
+        ['firstBase', 'secondBase', 'shortstop', 'thirdBase', 'leftField', 'centerField', 'rightField'].forEach((r) => this.rigs?.nudge(r, 0.7, 0.5));
+      }
 
       // Visual pitcher windup early in pitch
       if (p < 0.22) {
@@ -3234,6 +3627,7 @@ export class VictoryFieldEngine {
         if (bat) bat.group.position.set(bat.homePos.x, bat.homePos.y, bat.homePos.z);
         this.runPath = null;
         if ((this.kidGame.mode === 'derby' || this.kidGame.mode === 'targets') && this.kidGame.pitchesLeft <= 0) {
+          this.callbacks.onGameEvent?.('finished');
           this.kidGame.phase = 'finished';
           if (this.kidGame.score > this.kidGame.bestScore) {
             this.kidGame.bestScore = this.kidGame.score;
@@ -3265,6 +3659,18 @@ export class VictoryFieldEngine {
                 : 'Ready for the next pitch!';
         }
         this.returnCameraToPlate(false);
+        if (this.cutscenesOn && !this.director.isCutscene && this.kidGame.phase === 'ready') {
+          const pa = this.kidGame.stats?.pa ?? 0;
+          if (this.pendingCutscene) {
+            const pc = this.pendingCutscene;
+            this.pendingCutscene = null;
+            this.playCutscene(pc.id, pc.label);
+          } else if (this.isMatchLike() && this.kidGame.balls === 0 && this.kidGame.strikes === 0 && pa !== this.lastWalkupPa) {
+            this.lastWalkupPa = pa;
+            this.playCutscene('walkup');
+          }
+        }
+        this.pendingCutscene = null;
         this.callbacks.onKidGameUpdate?.({ ...this.kidGame });
       }
     }
@@ -3337,6 +3743,13 @@ export class VictoryFieldEngine {
         this.playPhase = 'windup';
         this.rigs?.play('pitcher', 'pitch', 0.08);
         this.phaseTime = 0;
+        this.stepOut = 0;
+        // windup is 0.8 s; the clip releases at 0.88 s, so start it 0.08 s in
+        this.rigs?.play('pitcher', 'pitch', 0.08);
+      } else if (this.phaseTime < spd * 1.5 && Math.random() < 0.12) {
+        // now and then the batter steps out to reset between pitches
+        this.stepOut = 1.8;
+        this.rigs?.nudge('batter', 1.1, 1.6);
       }
     } else if (this.playPhase === 'windup') {
       const k = Math.min(1, this.phaseTime / 0.8);
@@ -3375,10 +3788,11 @@ export class VictoryFieldEngine {
           else if (r < 0.94) this.currentOutcome = 'double';
           else this.currentOutcome = 'homerun';
           this.physics.launchPitch(this.currentOutcome !== 'ball');
+        }
+        // every pitch (random, forced or a historical play) gets a fresh swing decision
         this.ambientSwung = false;
         this.ambientSwingOnStrike = Math.random() < 0.5;
         this.rigs?.nudge('batter', -0.22, 0.3);
-        }
       }
     } else if (this.playPhase === 'pitch') {
       pitcher.rightArm.rotation.x = THREE.MathUtils.damp(pitcher.rightArm.rotation.x, 0.85, 8, spd);
@@ -3395,17 +3809,13 @@ export class VictoryFieldEngine {
         if (swings) this.rigs?.play('batter', 'swing', 0);
         else if (this.currentOutcome === 'strike' && Math.random() < 0.3) this.rigs?.checkSwing('batter');
       }
-      if (this.physics.pos.z > -18 && batter.batPivot && this.currentOutcome !== 'ball') {
-        const sw = THREE.MathUtils.clamp((this.physics.pos.z + 18) / 18, 0, 1);
-        batter.batPivot.rotation.y = THREE.MathUtils.lerp(0.35, -2.25, sw);
-      }
 
       if (!this.physics.active || this.physics.pos.z >= 1.2) {
         const hp = this.pendingHistoricalPlay;
         if (hp) {
           if (hp.outcome === 'K') {
             this.audio.playMittPop();
-            this.audio.playUmpireCall('out');
+            this.umpCall('out');
             catcher.leftArm.rotation.x = -0.8;
             this.gameState.strikes = 0;
             this.gameState.balls = 0;
@@ -3477,8 +3887,12 @@ export class VictoryFieldEngine {
           this.gameState.strikes += 1;
           this.gameState.lastCall = 'Called Strike — 95 mph heater on the corner!';
           catcher.leftArm.rotation.x = -0.8;
+          // a called strike gets the punch; strike three gets the out call below
+          if (!this.ambientSwung || !this.ambientSwingOnStrike) {
+            if (this.gameState.strikes < 3) this.rigs?.umpireCall('strike');
+          }
           if (this.gameState.strikes >= 3) {
-            this.audio.playUmpireCall('out');
+            this.umpCall('out');
             this.gameState.strikes = 0;
             this.gameState.balls = 0;
             this.gameState.outs += 1;
@@ -3646,7 +4060,7 @@ export class VictoryFieldEngine {
       r.leftArm.rotation.z = -2.3 + Math.sin(this.elapsed * 18) * 0.45;
       r.rightArm.rotation.z = 2.3 - Math.sin(this.elapsed * 18) * 0.45;
     } else {
-      // Rowdie paces cheerfully along the 3rd-base dugout roof facing field/crowd!
+      // Hoot paces cheerfully along the 3rd-base dugout roof facing field/crowd!
       const patrol = Math.sin(this.elapsed * 0.45) * 18;
       r.group.position.set(
         -78.97 + patrol * 0.707,
@@ -4005,9 +4419,6 @@ export class VictoryFieldEngine {
       this.targetRingGroup.rotation.y += dt * 0.65;
     }
 
-    // Update 3D Sky Fireworks Rockets & Sparks
-    this.updateFireworks(dt);
-
     // Refresh scoreboard clock occasionally
     if (this.elapsed - this.lastScoreboardPush > 15) {
       this.lastScoreboardPush = this.elapsed;
@@ -4015,84 +4426,8 @@ export class VictoryFieldEngine {
     }
   }
 
-  private updateFireworks(dt: number) {
-    if (this.fireworkRockets.length > 0) {
-      for (let i = this.fireworkRockets.length - 1; i >= 0; i--) {
-        const rk = this.fireworkRockets[i];
-        if (rk.delay > 0) {
-          rk.delay -= dt;
-          if (rk.delay <= 0) this.audio.playFireworksLaunch();
-          continue;
-        }
-        rk.x += rk.vx * dt;
-        rk.y += rk.vy * dt;
-        rk.z += rk.vz * dt;
-        rk.vy -= 42 * dt;
-        if (rk.y >= rk.targetY || rk.vy <= 12) {
-          this.detonateFirework(rk);
-          this.fireworkRockets.splice(i, 1);
-        }
-      }
-    }
-
-    let anySpark = false;
-    for (let i = 0; i < this.maxFireworkSparks; i++) {
-      const sp = this.fireworkSparks[i];
-      if (sp.life > 0) {
-        anySpark = true;
-        sp.life -= dt;
-        sp.vy -= 36 * dt;
-        sp.vx *= 0.985;
-        sp.vz *= 0.985;
-        sp.x += sp.vx * dt;
-        sp.y += sp.vy * dt;
-        sp.z += sp.vz * dt;
-        const fade = Math.max(0, sp.life / sp.maxLife);
-        this.fireworksPosAttr.setXYZ(i, sp.x, sp.y, sp.z);
-        this.fireworksColAttr.setXYZ(i, sp.r * fade, sp.g * fade, sp.b * fade);
-      } else {
-        this.fireworksPosAttr.setXYZ(i, 0, -999, 0);
-        this.fireworksColAttr.setXYZ(i, 0, 0, 0);
-      }
-    }
-    if (anySpark || this.fireworkRockets.length > 0) {
-      this.fireworksPosAttr.needsUpdate = true;
-      this.fireworksColAttr.needsUpdate = true;
-    }
-  }
-
-  private detonateFirework(rk: FireworkRocket) {
-    this.audio.playFireworkBoom();
-    _color.setHex(rk.colorHex);
-    let spawned = 0;
-    for (let i = 0; i < this.maxFireworkSparks && spawned < 26; i++) {
-      const sp = this.fireworkSparks[i];
-      if (sp.life <= 0) {
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.acos(2 * Math.random() - 1);
-        const speed = 38 + Math.random() * 48;
-        sp.x = rk.x;
-        sp.y = rk.y;
-        sp.z = rk.z;
-        sp.vx = Math.sin(phi) * Math.cos(theta) * speed;
-        sp.vy = Math.cos(phi) * speed + 14;
-        sp.vz = Math.sin(phi) * Math.sin(theta) * speed;
-        sp.r = _color.r;
-        sp.g = _color.g;
-        sp.b = _color.b;
-        sp.maxLife = 1.45 + Math.random() * 0.7;
-        sp.life = sp.maxLife;
-        spawned++;
-      }
-    }
-  }
-
   private updateCamera(dt: number) {
-    if (this.updateIntroSweep(dt)) {
-      this.controls.update();
-      return;
-    }
-    // Track Rowdie smoothly when Rowdie preset is active
+    // Track Hoot smoothly when Hoot preset is active
     if (this.activePreset === 'rowdie' && !this.camTransitioning) {
       const rp = this.actors.rowdie.group.position;
       this.controls.target.x = THREE.MathUtils.damp(this.controls.target.x, rp.x, 4, dt);
@@ -4236,7 +4571,7 @@ export class VictoryFieldEngine {
     const b = this.actors.players.batter;
     if (!b) return;
     const path = [new THREE.Vector3(b.group.position.x, 0, b.group.position.z), new THREE.Vector3(63.64, 0, -63.64), new THREE.Vector3(0, 0, -127.28), new THREE.Vector3(-63.64, 0, -63.64), new THREE.Vector3(0, 0, 0)];
-    this.runPath = { pts: path.slice(0, Math.min(4, bases) + 1), seg: 0, speed: 0, maxSpeed: bases === 4 ? 16 : 27 };
+    this.runPath = { pts: path.slice(0, Math.min(4, bases) + 1), seg: 0, speed: 0, maxSpeed: bases === 4 ? 16 : 27, slid: false, closePlay: Math.random() < 0.6 };
   }
 
   private updateBatterRun(dt: number) {
@@ -4249,12 +4584,22 @@ export class VictoryFieldEngine {
     const d = Math.hypot(to.x - p.x, to.z - p.z);
     const last = rp.seg + 1 === rp.pts.length - 1;
     const sp = last ? Math.min(rp.speed, Math.sqrt(2 * 26 * Math.max(0, d - 0.2)) + 2) : rp.speed;
+    if (last && !rp.slid && (rp.pts.length === 3 || rp.pts.length === 4) && d < 9 && rp.closePlay) {
+      rp.slid = true;
+      this.rigs?.slide('batter');
+    }
     const step = Math.min(d, sp * dt);
     if (d > 0.01) {
       p.x += ((to.x - p.x) / d) * step;
       p.z += ((to.z - p.z) / d) * step;
     }
     if (d - step < 0.3) rp.seg += 1;
+  }
+
+  /** On a pop-up the catcher stands, tracks the ball, then settles back into his crouch. */
+  private catcherStands() {
+    this.rigs?.setBase('catcher', 'ready');
+    window.setTimeout(() => this.rigs?.setBase('catcher', 'crouch'), 2600);
   }
 
   /** Catcher pops up, throws back to the mound, and the ball arcs back to the pitcher. */
@@ -4273,13 +4618,15 @@ export class VictoryFieldEngine {
   private tick = () => {
     if (this.disposed || this.contextLost) return;
     const gl = this.renderer.getContext();
-    if (!gl || gl.isContextLost()) {
-      this.contextLost = true;
-      this.callbacks.onContextLost?.();
-      return;
-    }
+    // a lost context is handled by the webglcontextlost event (it waits for a restore before 2D)
+    if (!gl || gl.isContextLost()) return;
     const rawDelta = this.clock.getDelta();
-    const dt = Math.min(rawDelta, 0.05);
+    const realDt = Math.min(rawDelta, 0.08);
+    // cutscene slow motion scales the game, never the camera
+    // the camera director keeps real time even on slow devices, so cutscenes and moves are not slowed down
+    const directing = this.director.update(Math.min(rawDelta, 0.25));
+    if (directing) this.camTransitioning = false;
+    const dt = realDt * this.director.timeScale;
     this.elapsed += dt;
 
     // ?turbo=N (tests only) runs the game N steps per frame so slow software GL still plays at speed
@@ -4362,24 +4709,29 @@ export class VictoryFieldEngine {
       if (rawFrac >= 1) {
         this.stopInstantReplay();
       }
+    } else if (this.mini.active) {
+      this.mini.update(dt);
     } else {
       this.updateBaseballGame(dt);
+      this.updateDerbyClock(dt);
     }
+    this.fireworks.update(realDt);
+    this.updateWetness(realDt);
     const ump = this.actors.players.umpire;
     if (ump) ump.group.visible = !(this.kidGame.active && this.kidGame.mode !== 'duel');
     this.rigs?.update(dt);
     this.updateRowdieAndCrowd(dt);
     this.updateWeatherAndCity(dt);
     }
-    this.updateCamera(dt);
+    if (!directing) this.updateCamera(realDt);
+    else this.controls.update();
+    if (this.blimpOrbit && !directing && !this.controls.autoRotate) this.blimpOrbit = false;
+    this.postfx.update(realDt, { hour: this.hourOfDay, wet: this.wetness, cinematic: this.director.isCutscene }, this.director.isCutscene ? this.director.focusDistance() : undefined);
 
     try {
-      if (!this.isSoftwareGl && this.composer && this.qualityMode === 'sharp') {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
-    } catch {
+      this.postfx.render(realDt);
+    } catch (err) {
+      console.error('[VictoryField3D] Render failed:', err);
       this.contextLost = true;
       this.callbacks.onContextLost?.();
       return;
@@ -4393,6 +4745,8 @@ export class VictoryFieldEngine {
   };
 
   public dispose() {
+    this.postfx?.dispose();
+    this.fireworks?.dispose();
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.frameId);
@@ -4407,7 +4761,6 @@ export class VictoryFieldEngine {
     this.audio.dispose();
     this.rigs?.dispose();
     this.fans?.dispose();
-    this.composer?.dispose();
     this.scene.environment?.dispose();
     this.scene.traverse((obj) => {
       if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {

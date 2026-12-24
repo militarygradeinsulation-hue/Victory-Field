@@ -388,7 +388,7 @@ export function BottomDock({
               onClick={onCelebrateRowdie}
               className="rounded-md bg-[#d4a34b] px-2.5 py-1.5 text-xs font-semibold text-slate-950 hover:bg-[#e5b55c] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Rowdie
+              Hoot
             </button>
             <button
               onClick={onTriggerWave}

@@ -104,7 +104,7 @@ export const CAREER: CareerLevel[] = [
       { who: 'Uncle Ray Booker', text: "Step in, kid. Two hits and I'll buy the ice cream." },
       { who: GRAN, text: 'Drag the circle to where the ball will cross, and swing when it reaches the plate. Easy mode helps you aim.' },
     ],
-    win: [{ who: 'Uncle Ray Booker', text: 'Alright, alright. Ice cream is on me. You might be the real thing.' }, { who: GRAN, text: "Your great-grandpa watched the Indians at the old ballpark on 16th Street. Someday you'll play downtown." }],
+    win: [{ who: 'Uncle Ray Booker', text: 'Alright, alright. Ice cream is on me. You might be the real thing.' }, { who: GRAN, text: "Your great-grandpa watched the Indy at the old ballpark on 16th Street. Someday you'll play downtown." }],
     lose: [{ who: GRAN, text: 'Even the best hitters fail seven times out of ten. Run it back.' }],
     xp: 100,
   },

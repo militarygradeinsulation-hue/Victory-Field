@@ -37,7 +37,7 @@ export function VenueDrawer({
   const tax = subtotal * 0.07;
   const total = subtotal + tax;
 
-  const stands = ['All', 'Indy Burger Kitchen', 'Hot Corner Dogs', 'Sun King Landing', 'The Knot Hole'];
+  const stands = ['All', 'Indy Burger Kitchen', 'Hot Corner Dogs', 'The Landing Taproom', 'The Knot Hole'];
   const merchCats = ['All', 'Apparel', 'Headwear', 'Souvenirs'];
 
   const filteredFood = foodFilter === 'All' ? CONCESSION_MENU : CONCESSION_MENU.filter((f) => f.stand === foodFilter);
@@ -71,7 +71,7 @@ export function VenueDrawer({
             {activeTab === 'concessions'
               ? 'Sample menu & prices — part of the 3D experience, nothing is charged.'
               : activeTab === 'store'
-                ? 'Official Indians gear (demo store — nothing is charged).'
+                ? 'Home team gear (demo store — nothing is charged).'
                 : 'Pickup ready at your chosen concourse window'}
           </p>
         </div>
@@ -282,7 +282,7 @@ export function VenueDrawer({
               </div>
             ) : cart.length === 0 ? (
               <div className="py-10 text-center text-xs text-slate-400">
-                Your Victory Field tray is empty. Order hot dogs, snacks, or official Indians gear anytime.
+                Your Victory Field tray is empty. Order hot dogs, snacks, or home team gear anytime.
               </div>
             ) : (
               <>
@@ -332,7 +332,7 @@ export function VenueDrawer({
                     <option>Hot Corner Dogs · Sec. 102</option>
                     <option>Hot Corner Gift Shop · Sec. 107</option>
                     <option>Authentic OT Team Store · Sec. 117</option>
-                    <option>Sun King Landing · LF Corner</option>
+                    <option>The Landing Taproom · LF Corner</option>
                     <option>The Knot Hole · CF Plaza</option>
                   </select>
                 </div>

@@ -98,6 +98,15 @@ export class BallparkMusicDirector {
     this.onChange = onChange;
   }
 
+  /** Player's music volume (0..1), from Settings. */
+  private master = 0.8;
+  public setVolume(v: number) {
+    this.master = Math.max(0, Math.min(1, v / 0.55 * 0.8));
+    this.decks.forEach((d, id) => {
+      if (d) d.volume = Math.max(0, Math.min(1, this.deckVolumes[id as 0 | 1] * this.master));
+    });
+  }
+
   public setOnChange(cb: (snap: MusicDirectorSnapshot) => void) {
     this.onChange = cb;
     this.emit();
@@ -318,7 +327,7 @@ export class BallparkMusicDirector {
         const vol = starts[id] + (targets[id] - starts[id]) * ease;
         this.deckVolumes[id] = Math.max(0, Math.min(1, vol));
         const deck = this.decks[id];
-        if (deck) deck.volume = this.deckVolumes[id];
+        if (deck) deck.volume = Math.max(0, Math.min(1, this.deckVolumes[id] * this.master));
       }
       if (p >= 1) {
         if (this.fadeTimer !== null) {

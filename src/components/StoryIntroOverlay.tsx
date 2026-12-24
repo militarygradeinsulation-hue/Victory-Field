@@ -39,7 +39,7 @@ export function StoryIntroOverlay({ open, isReplay, onSelectMandate, onSkip }: S
               </div>
               <div className="min-w-0">
                 <div className="vf-kicker text-[#d4a34b]/90">
-                  Indianapolis Indians <span className="text-white/35 mx-1.5">|</span> Est. 1902
+                  Victory Field <span className="text-white/35 mx-1.5">|</span> Indianapolis
                 </div>
                 <h2
                   className="mt-1 text-2xl sm:text-[2rem] font-black uppercase leading-[0.92] tracking-tight text-[#f6f1e8]"
@@ -108,7 +108,7 @@ export function StoryIntroOverlay({ open, isReplay, onSelectMandate, onSkip }: S
                 <div>
                   <div className="font-semibold text-white">Run the front office</div>
                   <p className="mt-1 text-[13px] text-slate-300 leading-relaxed">
-                    Open <span className="text-[#f0c36a] font-medium">Office</span> to set ticket prices, hire staff, launch campaigns, and book promotions like Fireworks Night and Rowdie appearances.
+                    Open <span className="text-[#f0c36a] font-medium">Office</span> to set ticket prices, hire staff, launch campaigns, and book promotions like Fireworks Night and Hoot appearances.
                   </p>
                 </div>
               </div>

@@ -324,11 +324,15 @@ export function KidsGameHud({
               </>
             ) : isDerby ? (
               <>
-                <span className="font-mono font-bold text-white">{state.score}</span>
+                <span className="font-mono font-bold text-white">{state.score.toLocaleString()} ft</span>
                 <span className="text-slate-500">·</span>
                 <span className="font-mono text-[#fbbf24]">{state.homeRuns} HR</span>
                 <span className="text-slate-500">·</span>
-                <span className="font-mono text-sky-300">{state.pitchesLeft} left</span>
+                <span className={`font-mono ${(state.timeLeft ?? 0) <= 15 ? 'text-rose-300' : 'text-sky-300'}`}>
+                  {state.timeLeft !== undefined
+                    ? `${Math.floor(state.timeLeft / 60)}:${String(Math.floor(state.timeLeft % 60)).padStart(2, '0')}`
+                    : `${state.pitchesLeft} left`}
+                </span>
                 {state.bestScore > 0 && (
                   <span className="hidden sm:inline font-mono text-[10px] text-slate-400">
                     Best {state.bestScore}

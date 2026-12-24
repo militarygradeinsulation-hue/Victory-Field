@@ -1,34 +1,14 @@
 import type { ConcessionItem, MerchItem } from '../types/stadium';
 
+/** Original game emblem: a stitched baseball over a small skyline, with a VF monogram. No team marks. */
 export function IndyOriginalCrest({ className = 'w-8 h-8 shrink-0' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-label="Indy's Original Home Team 1902 Crest">
-      <circle cx="32" cy="32" r="30" fill="#14284b" stroke="#d4a34b" strokeWidth="2.5" />
-      {/* Subtle geometric Eastern Woodlands ribbon-work diamond ring */}
-      <circle cx="32" cy="32" r="24" fill="none" stroke="#6ba4d9" strokeWidth="1.5" strokeDasharray="4 3" />
-      <polygon points="32,4 35,8 32,12 29,8" fill="#d4a34b" />
-      <polygon points="32,52 35,56 32,60 29,56" fill="#d4a34b" />
-      <polygon points="4,32 8,29 12,32 8,35" fill="#6ba4d9" />
-      <polygon points="52,32 56,29 60,32 56,35" fill="#6ba4d9" />
-      {/* Classic serif / blackletter-inspired "I" */}
-      <path
-        d="M23 19 H41 L38 23 H35 V40 H38 L41 44 H23 L26 40 H29 V23 H26 Z"
-        fill="#f3efe6"
-        stroke="#b51e2e"
-        strokeWidth="1.2"
-      />
-      <text
-        x="32"
-        y="51"
-        textAnchor="middle"
-        fontSize="6.5"
-        fontWeight="700"
-        fill="#d4a34b"
-        fontFamily="monospace"
-        letterSpacing="1"
-      >
-        1902
-      </text>
+    <svg viewBox="0 0 64 64" className={className} role="img" aria-label="Victory Field game emblem">
+      <circle cx="32" cy="32" r="30" fill="#0f2240" stroke="#d4a34b" strokeWidth="2.5" />
+      <path d="M10 44 H16 V36 H20 V40 H25 V30 H29 V40 H34 V26 H38 V40 H42 V34 H47 V44 H54" fill="none" stroke="#6ba4d9" strokeWidth="1.6" strokeLinejoin="round" />
+      <circle cx="32" cy="25" r="11" fill="#f3efe6" />
+      <path d="M24.5 17.5 C28 21, 28 29, 24.5 32.5 M39.5 17.5 C36 21, 36 29, 39.5 32.5" fill="none" stroke="#b51e2e" strokeWidth="1.3" strokeDasharray="1.6 1.4" />
+      <text x="32" y="55" textAnchor="middle" fontSize="8" fontWeight="800" fill="#d4a34b" fontFamily="system-ui, sans-serif" letterSpacing="1.5">VF</text>
     </svg>
   );
 }

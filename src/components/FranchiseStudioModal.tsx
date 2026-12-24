@@ -341,7 +341,7 @@ export function FranchiseStudioModal({
                     2026 Indianapolis Season Schedule &amp; Conflict Radar
                   </div>
                   <div className="text-[11px] text-slate-300">
-                    Reference data anchored to real 2026 Indy dates (Indy 500, Gen Con, State Fair, Colts, Fever, Pacers &amp; IPS school days).
+                    Reference data anchored to real 2026 Indy dates (Indy 500, Gen Con, State Fair, pro football and basketball, and school days).
                   </div>
                 </div>
                 <button

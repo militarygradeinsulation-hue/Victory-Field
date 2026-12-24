@@ -20,7 +20,17 @@ export type CameraPresetId =
   | 'broadcast_booth'
   | 'canal_skyline';
 
-export type CutsceneId = 'opening_flyover' | 'homerun_showcase' | 'fireworks_finale' | 'sellout_sweep';
+/** One cutscene list for the whole game: broadcast sweeps plus game-flow scenes (walk-ups, homers, innings, recap). */
+export type CutsceneId =
+  | 'opening_flyover'
+  | 'homerun_showcase'
+  | 'fireworks_finale'
+  | 'sellout_sweep'
+  | 'intro'
+  | 'walkup'
+  | 'homerun'
+  | 'inning'
+  | 'recap';
 
 export type WeatherMode = 'clear' | 'partly' | 'overcast' | 'fog' | 'rain' | 'storm' | 'snow';
 
@@ -98,6 +108,8 @@ export interface KidGameState {
   stars: number;
   pitchesLeft: number;
   totalPitches: number;
+  /** Home Run Derby clock in seconds */
+  timeLeft?: number;
   // Play Ball 3-inning match fields
   inning: number;
   totalInnings: number;
@@ -153,7 +165,7 @@ export interface KidGameState {
 
 export interface ConcessionItem {
   id: string;
-  stand: 'Indy Burger Kitchen' | 'Hot Corner Dogs' | 'Sun King Landing' | 'The Knot Hole';
+  stand: 'Indy Burger Kitchen' | 'Hot Corner Dogs' | 'The Landing Taproom' | 'The Knot Hole';
   name: string;
   description: string;
   price: number;

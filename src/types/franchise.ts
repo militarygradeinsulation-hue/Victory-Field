@@ -1,6 +1,6 @@
 import type { PlayableGameMode } from './stadium';
 
-export type OwnerTab = 'overview' | 'ops' | 'staff' | 'marketing' | 'deals';
+export type OwnerTab = 'overview' | 'ops' | 'staff' | 'marketing' | 'deals' | 'finance';
 export type CompanyDifficulty = 'rookie' | 'minor_league' | 'pro';
 export type ExecSkillId = 'pricingSavvy' | 'opsEfficiency' | 'crowdMagnetism' | 'dealMaker';
 

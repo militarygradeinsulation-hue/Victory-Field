@@ -1567,32 +1567,23 @@ export class BallparkAudio {
     });
   }
 
-  public playWalkupRiff() {
-    if (!this.enabled || !this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    const riff: [number, number, number][] = [
-      [329.63, 0.0, 0.12],
-      [392.0, 0.13, 0.12],
-      [493.88, 0.26, 0.14],
-      [659.25, 0.42, 0.34],
+  /** Short original organ riffs for batter walk-ups; index picks the riff. */
+  public playWalkupRiff(index = 0) {
+    if (!this.enabled || !this.ctx || !this.musicGain) return;
+    const riffs: [number, number, number][][] = [
+      [[293.66, 0, 0.14], [369.99, 0.16, 0.14], [440, 0.32, 0.14], [587.33, 0.48, 0.4], [554.37, 0.92, 0.12], [587.33, 1.06, 0.5]],
+      [[392, 0, 0.1], [392, 0.12, 0.1], [466.16, 0.24, 0.2], [392, 0.48, 0.1], [349.23, 0.6, 0.1], [392, 0.72, 0.5]],
+      [[261.63, 0, 0.2], [329.63, 0.2, 0.2], [392, 0.4, 0.2], [493.88, 0.6, 0.2], [523.25, 0.8, 0.6]],
+      [[220, 0, 0.12], [261.63, 0.14, 0.12], [293.66, 0.28, 0.12], [329.63, 0.42, 0.12], [392, 0.56, 0.24], [329.63, 0.84, 0.12], [392, 0.98, 0.5]],
+      [[329.63, 0, 0.12], [392, 0.13, 0.12], [493.88, 0.26, 0.14], [659.25, 0.42, 0.34]],
     ];
-    riff.forEach(([freq, offset, dur]) => {
-      if (!this.ctx || !this.masterGain) return;
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.value = freq;
-      const lp = this.ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 1850;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, now + offset);
-      g.gain.linearRampToValueAtTime(0.11, now + offset + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
-      osc.connect(lp).connect(g).connect(this.masterGain);
-      if (this.reverbSendGain) g.connect(this.reverbSendGain);
-      osc.start(now + offset);
-      osc.stop(now + offset + dur + 0.04);
-    });
+    const r = riffs[((index % riffs.length) + riffs.length) % riffs.length];
+    const now = this.ctx.currentTime + 0.05;
+    const wasOff = !this.musicEnabled;
+    if (wasOff && this.musicGain) this.musicGain.gain.setTargetAtTime(0.4 * this.musicVolume, now, 0.05);
+    r.forEach(([f, t, d]) => this.triggerDrawbarOrgan(f, now + t, d + 0.05, 0.16));
+    this.triggerBassNote(r[0][0] * 0.5, now, 0.5, 0.2);
+    if (wasOff && this.musicGain) this.musicGain.gain.setTargetAtTime(0, now + 1.8, 0.3);
   }
 
   public playCutsceneSwoosh() {
