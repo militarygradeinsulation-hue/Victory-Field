@@ -1032,11 +1032,17 @@ export function FranchiseStudioModal({
                 </span>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-3">
-                {(['pbp', 'analyst', 'hint'] as CommentatorPersona[]).map((p) => (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {(['pbp', 'analyst', 'hint', 'radio'] as CommentatorPersona[]).map((p) => (
                   <div key={p} className="rounded-xl border border-white/10 bg-white/5 p-3">
                     <div className="text-xs font-bold text-white">
-                      {p === 'pbp' ? 'Jack (Play-by-Play)' : p === 'analyst' ? 'Maya (Ops Analyst)' : 'Suite Advisor'}
+                      {p === 'pbp'
+                        ? 'Jack (Play-by-Play)'
+                        : p === 'analyst'
+                          ? 'Maya (Ops Analyst)'
+                          : p === 'hint'
+                            ? 'Suite Advisor'
+                            : 'WVF 1070 Indy Radio'}
                     </div>
                     <select
                       value={voiceConfig.personaVoices[p]}
@@ -1104,6 +1110,7 @@ export function FranchiseStudioModal({
                     <option value="pbp">Test as Jack (Play-by-Play)</option>
                     <option value="analyst">Test as Maya (Ops Analyst)</option>
                     <option value="hint">Test as Suite Advisor</option>
+                    <option value="radio">Test as WVF 1070 Indy Radio</option>
                   </select>
                   <button
                     type="button"

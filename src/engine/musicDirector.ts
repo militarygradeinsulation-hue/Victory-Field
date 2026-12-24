@@ -1,3 +1,5 @@
+export type MusicChannelMode = 'soundtrack' | 'radio';
+
 export type MusicSceneMood =
   | 'pregame'
   | 'batting'
@@ -66,6 +68,7 @@ export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
 
 export interface MusicDirectorSnapshot {
   enabled: boolean;
+  channel: MusicChannelMode;
   autoMatch: boolean;
   currentTrack: MusicTrackMeta;
   mood: MusicSceneMood;
@@ -81,6 +84,7 @@ export interface MusicDirectorSnapshot {
  */
 export class BallparkMusicDirector {
   private enabled = false;
+  private channel: MusicChannelMode = 'soundtrack';
   private autoMatch = true;
   private mood: MusicSceneMood = 'pregame';
   private duckedForVoice = false;
@@ -92,6 +96,8 @@ export class BallparkMusicDirector {
   private decks: [HTMLAudioElement | null, HTMLAudioElement | null] = [null, null];
   private fadeTimer: number | null = null;
   private deckVolumes: [number, number] = [0, 0];
+  private opSeq = 0;
+  private hasManualSelection = false;
   private onChange?: (snap: MusicDirectorSnapshot) => void;
 
   constructor(onChange?: (snap: MusicDirectorSnapshot) => void) {
@@ -115,6 +121,7 @@ export class BallparkMusicDirector {
   public getSnapshot(): MusicDirectorSnapshot {
     return {
       enabled: this.enabled,
+      channel: this.channel,
       autoMatch: this.autoMatch,
       currentTrack: BALLPARK_PLAYLIST[this.currentIdx] ?? BALLPARK_PLAYLIST[0],
       mood: this.mood,
@@ -149,27 +156,97 @@ export class BallparkMusicDirector {
     return this.decks[idx];
   }
 
+  private stopDeckImmediate(idx: 0 | 1) {
+    const deck = this.decks[idx];
+    this.deckVolumes[idx] = 0;
+    if (deck) {
+      deck.pause();
+      deck.volume = 0;
+      try {
+        deck.currentTime = 0;
+      } catch {
+        // ignore if metadata not loaded
+      }
+    }
+  }
+
   public async setEnabled(on: boolean) {
-    this.enabled = on;
     if (!on) {
+      this.enabled = false;
+      this.opSeq += 1;
       this.fadeOutAll();
       this.emit();
       return;
     }
+
     const deck = this.ensureDeck(this.activeDeck);
-    if (!deck) return;
-    if (!deck.src) {
-      const initial = this.pickTrackForMood(this.mood);
-      this.currentIdx = initial;
-      deck.src = BALLPARK_PLAYLIST[initial].url;
-      this.lastPlayedId = BALLPARK_PLAYLIST[initial].id;
+    if (!deck) {
+      this.enabled = true;
+      this.emit();
+      return;
     }
+
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+
+    // Always silence the inactive deck first so two tracks can never overlap
+    const otherId: 0 | 1 = this.activeDeck === 0 ? 1 : 0;
+    this.stopDeckImmediate(otherId);
+
+    const wasEnabled = this.enabled;
+    this.enabled = true;
+
+    const targetTrack =
+      this.hasManualSelection || deck.src
+        ? BALLPARK_PLAYLIST[this.currentIdx] ?? BALLPARK_PLAYLIST[0]
+        : (() => {
+            const initial = this.pickTrackForMood(this.mood);
+            this.currentIdx = initial;
+            this.lastPlayedId = BALLPARK_PLAYLIST[initial].id;
+            return BALLPARK_PLAYLIST[initial];
+          })();
+
+    const desiredSrc = new URL(targetTrack.url, window.location.href).href;
+    const needsLoad = !deck.src || deck.src !== desiredSrc;
+    if (needsLoad) {
+      deck.src = targetTrack.url;
+      deck.currentTime = 0;
+    }
+
+    // Already enabled and actively playing the desired track: just ensure target volume
+    if (wasEnabled && !needsLoad && !deck.paused) {
+      this.animateVolumes(this.activeDeck, this.getTargetVolume(), 0);
+      this.emit();
+      return;
+    }
+
+    const op = ++this.opSeq;
+    const deckId = this.activeDeck;
+    deck.volume = 0;
+    this.deckVolumes[deckId] = 0;
+    this.emit();
+
     try {
       await deck.play();
     } catch {
       // autoplay blocked until next gesture
+      return;
     }
-    this.animateVolumes(this.activeDeck, this.getTargetVolume(), 0);
+
+    if (op !== this.opSeq || !this.enabled || this.activeDeck !== deckId) {
+      deck.pause();
+      deck.volume = 0;
+      this.deckVolumes[deckId] = 0;
+      return;
+    }
+    this.animateVolumes(deckId, this.getTargetVolume(), 0);
+  }
+
+  public setChannel(channel: MusicChannelMode) {
+    if (this.channel === channel) return;
+    this.channel = channel;
     this.emit();
   }
 
@@ -197,7 +274,7 @@ export class BallparkMusicDirector {
   public setSceneMood(nextMood: MusicSceneMood, force = false) {
     if (this.mood === nextMood && !force) return;
     this.mood = nextMood;
-    if (!this.enabled || !this.autoMatch) {
+    if (!this.enabled || !this.autoMatch || this.channel === 'radio') {
       this.emit();
       return;
     }
@@ -245,12 +322,14 @@ export class BallparkMusicDirector {
     if (nextIdx === this.currentIdx && BALLPARK_PLAYLIST.length > 1) {
       nextIdx = (this.currentIdx + 1) % BALLPARK_PLAYLIST.length;
     }
+    this.hasManualSelection = !preferCurrentMood;
     this.crossfadeTo(nextIdx);
   }
 
   public selectTrackById(trackId: string) {
     const idx = BALLPARK_PLAYLIST.findIndex((t) => t.id === trackId);
     if (idx >= 0) {
+      this.hasManualSelection = true;
       this.crossfadeTo(idx);
     }
   }
@@ -266,23 +345,41 @@ export class BallparkMusicDirector {
       return;
     }
 
-    const nextDeckId: 0 | 1 = this.activeDeck === 0 ? 1 : 0;
+    if (this.fadeTimer !== null) {
+      window.clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+
+    // Stop both decks cleanly so two songs never play simultaneously
+    const prevDeckId = this.activeDeck;
+    this.stopDeckImmediate(prevDeckId);
+
+    const nextDeckId: 0 | 1 = prevDeckId === 0 ? 1 : 0;
     const nextDeck = this.ensureDeck(nextDeckId);
     if (!nextDeck) return;
 
+    this.activeDeck = nextDeckId;
+    const op = ++this.opSeq;
     nextDeck.src = track.url;
-    // Start slightly into upbeat tracks only if replaying? No, always start cleanly from 0 for real musical phrasing
     nextDeck.currentTime = 0;
     nextDeck.volume = 0;
     this.deckVolumes[nextDeckId] = 0;
-
-    void nextDeck.play().catch(() => {
-      // autoplay blocked
-    });
-
-    this.activeDeck = nextDeckId;
-    this.animateVolumes(nextDeckId, this.getTargetVolume(), 0);
     this.emit();
+
+    void nextDeck
+      .play()
+      .then(() => {
+        if (op !== this.opSeq || !this.enabled || this.activeDeck !== nextDeckId) {
+          nextDeck.pause();
+          nextDeck.volume = 0;
+          this.deckVolumes[nextDeckId] = 0;
+          return;
+        }
+        this.animateVolumes(nextDeckId, this.getTargetVolume(), 0);
+      })
+      .catch(() => {
+        // autoplay blocked
+      });
   }
 
   private fadeOutAll() {
@@ -292,9 +389,8 @@ export class BallparkMusicDirector {
     }
     const target: [number, number] = [0, 0];
     this.runFade(target, () => {
-      this.decks.forEach((d) => {
-        if (d) d.pause();
-      });
+      this.stopDeckImmediate(0);
+      this.stopDeckImmediate(1);
     });
   }
 
@@ -302,9 +398,8 @@ export class BallparkMusicDirector {
     const targets: [number, number] = activeId === 0 ? [activeTarget, otherTarget] : [otherTarget, activeTarget];
     this.runFade(targets, () => {
       const inactiveId: 0 | 1 = activeId === 0 ? 1 : 0;
-      const inactive = this.decks[inactiveId];
-      if (inactive && otherTarget === 0) {
-        inactive.pause();
+      if (otherTarget === 0) {
+        this.stopDeckImmediate(inactiveId);
       }
     });
   }
@@ -314,14 +409,13 @@ export class BallparkMusicDirector {
       window.clearInterval(this.fadeTimer);
       this.fadeTimer = null;
     }
-    const steps = 16;
-    const stepMs = 85; // ~1.36s silky crossfade
+    const steps = 8;
+    const stepMs = 40; // ~320ms smooth volume ramp with zero overlapping tracks
     const starts: [number, number] = [this.deckVolumes[0], this.deckVolumes[1]];
     let count = 0;
     this.fadeTimer = window.setInterval(() => {
       count += 1;
       const p = Math.min(1, count / steps);
-      // Equal-power-feeling smooth curve
       const ease = p * p * (3 - 2 * p);
       for (const id of [0, 1] as const) {
         const vol = starts[id] + (targets[id] - starts[id]) * ease;
@@ -340,6 +434,7 @@ export class BallparkMusicDirector {
   }
 
   public dispose() {
+    this.opSeq += 1;
     if (this.fadeTimer !== null) {
       window.clearInterval(this.fadeTimer);
       this.fadeTimer = null;

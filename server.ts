@@ -28,6 +28,7 @@ const VOICE_MAP: Record<string, string> = {
   pbp: 'Fenrir',
   analyst: 'Kore',
   hint: 'Zephyr',
+  radio: 'Puck',
   Fenrir: 'Fenrir',
   Puck: 'Puck',
   Kore: 'Kore',
@@ -39,6 +40,7 @@ const STYLE_MAP: Record<string, string> = {
   pbp: 'Warm, natural, energetic minor-league baseball radio broadcaster with human cadence',
   analyst: 'Clear, articulate, friendly sports business analyst speaking naturally in a broadcast booth',
   hint: 'Calm, encouraging executive coach speaking clearly and naturally',
+  radio: 'Warm, upbeat local Indianapolis radio host delivering city news, traffic, weather, and sports naturally',
 };
 
 interface CorpusEntry {
@@ -321,6 +323,39 @@ app.post('/api/indy-events', async (req, res) => {
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to fetch live Indianapolis events.';
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/indy-radio', async (_req, res) => {
+  try {
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(503).json({ error: 'Live Indy Radio feed requires GEMINI_API_KEY.' });
+      return;
+    }
+
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      input:
+        'Give 4 short, spoken-radio-ready local Indianapolis news, weather/traffic, and Indy sports briefs (Indianapolis Indians, Colts, Pacers, Fever, downtown Indy). One crisp sentence per line, plain text only, no bullet symbols, max 190 characters per line.',
+      tools: [{ type: 'google_search' }],
+      store: false,
+    });
+
+    const raw = (interaction.output_text || '').trim();
+    const bulletins = raw
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^[\d.\-*•)\s]+/, '').trim())
+      .filter((l) => l.length > 20)
+      .slice(0, 5);
+
+    res.json({
+      bulletins,
+      sources: extractUrlSources(interaction as never),
+      syncedAt: new Date().toISOString(),
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to fetch Indy radio bulletins.';
     res.status(500).json({ error: message });
   }
 });

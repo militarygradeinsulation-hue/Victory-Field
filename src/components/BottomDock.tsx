@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Clapperboard, Flame, Lock, Music, SkipForward, Sparkles, Sun, Video } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clapperboard, Flame, Lock, Music, Newspaper, Radio, SkipForward, Sparkles, Sun, Video } from 'lucide-react';
 import { CAMERA_PRESETS, TIME_PRESETS, WEATHER_OPTIONS } from '../data/parkData';
+import type { MusicChannelMode } from '../engine/musicDirector';
 import type {
   CameraFollowPrefs,
   CameraFollowStyle,
@@ -53,6 +54,9 @@ interface BottomDockProps {
   onLaunchFireworks?: () => void;
   currentTrackLabel?: string;
   onNextTrack?: () => void;
+  musicChannel?: MusicChannelMode;
+  onToggleMusicChannel?: () => void;
+  onTriggerRadioBreak?: () => void;
 }
 
 function formatHour(hour: number) {
@@ -104,6 +108,9 @@ export function BottomDock({
   onLaunchFireworks,
   currentTrackLabel,
   onNextTrack,
+  musicChannel = 'soundtrack',
+  onToggleMusicChannel,
+  onTriggerRadioBreak,
 }: BottomDockProps) {
   const [tab, setTab] = useState<DockTab>('views');
   const currentPresetLabel = CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'View';
@@ -444,6 +451,34 @@ export function BottomDock({
             >
               {musicOn ? 'Music On' : 'Music'}
             </button>
+            {onToggleMusicChannel && (
+              <button
+                onClick={onToggleMusicChannel}
+                title={
+                  musicChannel === 'radio'
+                    ? 'Tuned to WVF 1070 Indy Radio (click for Ballpark Soundtrack)'
+                    : 'Tune to WVF 1070 Local Indy Radio (music, news & traffic)'
+                }
+                className={`flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  musicChannel === 'radio'
+                    ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/50 font-semibold'
+                    : 'bg-white/8 text-slate-300 hover:bg-white/16'
+                }`}
+              >
+                <Radio className="h-3 w-3" />
+                <span>{musicChannel === 'radio' ? 'Indy 1070' : 'Radio'}</span>
+              </button>
+            )}
+            {musicChannel === 'radio' && onTriggerRadioBreak && (
+              <button
+                onClick={onTriggerRadioBreak}
+                title="Play local Indianapolis news, traffic & sports bulletin"
+                className="flex items-center gap-1 rounded-md bg-amber-500/20 px-2 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-500/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Newspaper className="h-3 w-3" />
+                <span>News</span>
+              </button>
+            )}
             {onNextTrack && (
               <button
                 onClick={onNextTrack}
