@@ -1,10 +1,12 @@
 export type MusicSceneMood =
   | 'pregame'
   | 'batting'
+  | 'clutch'
   | 'celebration'
   | 'concessions'
   | 'suite'
-  | 'sunset';
+  | 'sunset'
+  | 'cutscene';
 
 export interface MusicTrackMeta {
   id: string;
@@ -25,7 +27,7 @@ export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
     title: 'Take Me Out to the Ball Game',
     artist: 'Stadium Organ (Public Domain)',
     url: '/assets/music/ballgame_organ.mp3',
-    moods: ['batting', 'pregame'],
+    moods: ['batting', 'pregame', 'clutch'],
     shortLabel: 'Ball Game Organ',
   },
   {
@@ -33,7 +35,7 @@ export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
     title: 'The Washington Post March',
     artist: 'USAF Band of the Rockies',
     url: '/assets/music/washington_post.mp3',
-    moods: ['pregame', 'celebration'],
+    moods: ['pregame', 'celebration', 'cutscene'],
     shortLabel: 'Pep Band March',
   },
   {
@@ -41,7 +43,7 @@ export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
     title: "Crow's Nest (Big Band Jazz)",
     artist: 'USAF Dimensions in Blue',
     url: '/assets/music/crows_nest_jazz.mp3',
-    moods: ['suite', 'sunset'],
+    moods: ['suite', 'sunset', 'cutscene'],
     shortLabel: 'Suite Jazz',
   },
   {
@@ -57,7 +59,7 @@ export const BALLPARK_PLAYLIST: MusicTrackMeta[] = [
     title: 'Stars & Stripes Forever',
     artist: 'USAF Band of the West',
     url: '/assets/music/stars_stripes.mp3',
-    moods: ['celebration', 'batting'],
+    moods: ['celebration', 'batting', 'clutch'],
     shortLabel: 'Victory Brass',
   },
 ];
@@ -235,6 +237,13 @@ export class BallparkMusicDirector {
       nextIdx = (this.currentIdx + 1) % BALLPARK_PLAYLIST.length;
     }
     this.crossfadeTo(nextIdx);
+  }
+
+  public selectTrackById(trackId: string) {
+    const idx = BALLPARK_PLAYLIST.findIndex((t) => t.id === trackId);
+    if (idx >= 0) {
+      this.crossfadeTo(idx);
+    }
   }
 
   public crossfadeTo(trackIdx: number) {

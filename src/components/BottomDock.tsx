@@ -1,10 +1,11 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronUp, Music, Sparkles, Sun, Video } from 'lucide-react';
+import { ChevronDown, ChevronUp, Clapperboard, Flame, Lock, Music, SkipForward, Sparkles, Sun, Video } from 'lucide-react';
 import { CAMERA_PRESETS, TIME_PRESETS, WEATHER_OPTIONS } from '../data/parkData';
 import type {
   CameraFollowPrefs,
   CameraFollowStyle,
   CameraPresetId,
+  CutsceneId,
   GameSnapshot,
   WeatherMode,
 } from '../types/stadium';
@@ -47,6 +48,11 @@ interface BottomDockProps {
   onToggleReducedMotion: () => void;
   quickDay?: number;
   onQuickDay?: () => void;
+  unlockedIds?: string[];
+  onPlayCutscene?: (id: CutsceneId) => void;
+  onLaunchFireworks?: () => void;
+  currentTrackLabel?: string;
+  onNextTrack?: () => void;
 }
 
 function formatHour(hour: number) {
@@ -93,6 +99,11 @@ export function BottomDock({
   onToggleReducedMotion,
   quickDay,
   onQuickDay,
+  unlockedIds,
+  onPlayCutscene,
+  onLaunchFireworks,
+  currentTrackLabel,
+  onNextTrack,
 }: BottomDockProps) {
   const [tab, setTab] = useState<DockTab>('views');
   const currentPresetLabel = CAMERA_PRESETS.find((p) => p.id === activePreset)?.label ?? 'View';
@@ -181,20 +192,27 @@ export function BottomDock({
         {/* Single-Row Scrollable Controls per Tab */}
         {tab === 'views' && (
           <div className="no-scrollbar flex items-center gap-1 overflow-x-auto pb-0.5">
-            {CAMERA_PRESETS.map((p) => (
-              <button
-                key={p.id}
-                onClick={() => onSelectPreset(p.id)}
-                title={p.description}
-                className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activePreset === p.id
-                    ? 'bg-[#164030] text-[#fef3c7] ring-1 ring-[#d4a34b]'
-                    : 'bg-white/6 text-slate-200 hover:bg-white/14'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
+            {CAMERA_PRESETS.map((p) => {
+              const lockedCam = p.id === 'helicopter' && unlockedIds !== undefined && !unlockedIds.includes('cam_helicopter');
+              return (
+                <button
+                  key={p.id}
+                  disabled={lockedCam}
+                  onClick={() => onSelectPreset(p.id)}
+                  title={lockedCam ? 'Play 1 on-field round or reach 140 XP to unlock Helicopter Cam' : p.description}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    lockedCam
+                      ? 'bg-white/5 text-slate-500 cursor-not-allowed'
+                      : activePreset === p.id
+                        ? 'bg-[#164030] text-[#fef3c7] ring-1 ring-[#d4a34b] cursor-pointer'
+                        : 'bg-white/6 text-slate-200 hover:bg-white/14 cursor-pointer'
+                  }`}
+                >
+                  {lockedCam && <Lock className="h-3 w-3" />}
+                  {p.label}
+                </button>
+              );
+            })}
             <span aria-hidden="true" className="text-white/15 px-0.5">|</span>
             <button
               onClick={onToggleDimensions}
@@ -378,6 +396,39 @@ export function BottomDock({
             >
               Wave
             </button>
+            {onPlayCutscene && (
+              <button
+                onClick={() => onPlayCutscene('homerun_showcase')}
+                title="Launch cinematic Home Run Showcase cutscene"
+                className="flex items-center gap-1 rounded-md bg-sky-500/20 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/35 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Clapperboard className="h-3.5 w-3.5" />
+                <span>Showcase</span>
+              </button>
+            )}
+            {onLaunchFireworks && (
+              <button
+                disabled={unlockedIds !== undefined && !unlockedIds.includes('fx_fireworks')}
+                onClick={onLaunchFireworks}
+                title={
+                  unlockedIds !== undefined && !unlockedIds.includes('fx_fireworks')
+                    ? 'Simulate 2 game days or earn 180 XP to unlock 3D Sky Fireworks'
+                    : 'Launch 3D Skyline Fireworks Show'
+                }
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  unlockedIds !== undefined && !unlockedIds.includes('fx_fireworks')
+                    ? 'bg-white/5 text-slate-500 cursor-not-allowed'
+                    : 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/35 cursor-pointer'
+                }`}
+              >
+                {unlockedIds !== undefined && !unlockedIds.includes('fx_fireworks') ? (
+                  <Lock className="h-3 w-3" />
+                ) : (
+                  <Flame className="h-3.5 w-3.5" />
+                )}
+                <span>Fireworks</span>
+              </button>
+            )}
             <button
               onClick={onPlayOrgan}
               className="flex items-center gap-1 rounded-md bg-white/8 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/16 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -393,6 +444,16 @@ export function BottomDock({
             >
               {musicOn ? 'Music On' : 'Music'}
             </button>
+            {onNextTrack && (
+              <button
+                onClick={onNextTrack}
+                title={currentTrackLabel ? `Playing: ${currentTrackLabel} (skip)` : 'Next ballpark track'}
+                className="flex items-center gap-1 rounded-md bg-white/8 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-white/16 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <SkipForward className="h-3 w-3" />
+                <span className="max-w-[96px] truncate">{currentTrackLabel ?? 'Next'}</span>
+              </button>
+            )}
             <button
               onClick={onToggleVoice}
               className={`rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${

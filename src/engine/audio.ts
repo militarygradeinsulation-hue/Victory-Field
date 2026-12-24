@@ -1261,6 +1261,129 @@ export class BallparkAudio {
     });
   }
 
+  public playLevelUpFanfare() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+    notes.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = i < 3 ? 'triangle' : 'sawtooth';
+      osc.frequency.value = freq;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 3200;
+      const g = this.ctx.createGain();
+      const t = now + i * 0.075;
+      const dur = i === notes.length - 1 ? 0.65 : 0.24;
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(i === notes.length - 1 ? 0.16 : 0.12, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      osc.connect(lp).connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(t);
+      osc.stop(t + dur + 0.05);
+    });
+  }
+
+  public playWalkupRiff() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const riff: [number, number, number][] = [
+      [329.63, 0.0, 0.12],
+      [392.0, 0.13, 0.12],
+      [493.88, 0.26, 0.14],
+      [659.25, 0.42, 0.34],
+    ];
+    riff.forEach(([freq, offset, dur]) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = freq;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1850;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now + offset);
+      g.gain.linearRampToValueAtTime(0.11, now + offset + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + dur);
+      osc.connect(lp).connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + dur + 0.04);
+    });
+  }
+
+  public playCutsceneSwoosh() {
+    this.playSceneWhoosh();
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.45);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.12, now + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.62);
+  }
+
+  public playFireworksLaunch() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(420 + Math.random() * 120, now);
+    osc.frequency.exponentialRampToValueAtTime(1450 + Math.random() * 350, now + 0.36);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.06, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    osc.connect(g).connect(this.masterGain);
+    if (this.reverbSendGain) g.connect(this.reverbSendGain);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+
+  public playStrikeoutPunch() {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(195, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.24);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
+  public triggerRallyClap() {
+    if (!this.enabled || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14, 0.28, 0.52, 0.66].forEach((offset) => {
+      if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1650;
+      bp.Q.value = 1.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.11, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.065);
+      src.connect(bp).connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      src.start(now + offset);
+      src.stop(now + offset + 0.075);
+    });
+  }
+
   public dispose() {
     this.stopMusicLoop();
     this.stopCrowdLifeLoop();

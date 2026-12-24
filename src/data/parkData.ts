@@ -164,6 +164,38 @@ export const CAMERA_PRESETS: CameraPreset[] = [
     fov: 48,
     description: 'Tracks the W. Maryland St lane-closure construction bottleneck live',
   },
+  {
+    id: 'helicopter',
+    label: 'Chopper',
+    position: [-340, 290, 410],
+    target: [0, 28, -160],
+    fov: 44,
+    description: 'Aerial TV news chopper orbit sweeping across Victory Field and White River State Park',
+  },
+  {
+    id: 'pitcher_cam',
+    label: 'Pitcher Cam',
+    position: [5, 6.2, -74],
+    target: [0, 3.2, 0],
+    fov: 48,
+    description: 'Low mound-side lens peering directly at the batter and home plate strike zone',
+  },
+  {
+    id: 'broadcast_booth',
+    label: 'Press Box',
+    position: [0, 82, 168],
+    target: [0, 12, -165],
+    fov: 45,
+    description: 'Elevated press-box angle directly behind home plate matching local TV broadcasts',
+  },
+  {
+    id: 'canal_skyline',
+    label: 'Canal View',
+    position: [-335, 74, -520],
+    target: [35, 44, -140],
+    fov: 48,
+    description: 'Golden-angle view from the White River & Indiana Canal corridor framing the stadium',
+  },
 ];
 
 export const CONCESSION_MENU: ConcessionItem[] = [

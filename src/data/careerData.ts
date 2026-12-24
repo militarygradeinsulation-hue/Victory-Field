@@ -1,9 +1,9 @@
-﻿import type { AiHitter } from '../engine/batting/contact';
+import type { AiHitter } from '../engine/batting/contact';
 import type { PitchType, PitcherProfile } from '../engine/batting/pitches';
 import type { DifficultyMode, WeatherMode } from '../types/stadium';
 
 /**
- * "Road to Victory Field" â€" an original story. Every person and club here is
+ * "Road to Victory Field" — an original story. Every person and club here is
  * fictional; only the city and the ballpark are real.
  */
 export interface StoryLine {
@@ -121,7 +121,7 @@ export const CAREER: CareerLevel[] = [
     xp: 140,
   },
   {
-    id: 'c3', chapter: 3, title: 'City Championship', setting: 'Senior year Â| bottom of the last inning', kind: 'bat', difficulty: 'allstar', hour: 19.5, weather: 'clear',
+    id: 'c3', chapter: 3, title: 'City Championship', setting: 'Senior year · bottom of the last inning', kind: 'bat', difficulty: 'allstar', hour: 19.5, weather: 'clear',
     pitcher: PITCHERS.jaxTeen, setup: { innings: 1, startInning: 7, outs: 1, bases: [false, true, false], home: 2, away: 3 }, otherSideRunRate: 0,
     objectives: [{ type: 'win', target: 1, label: 'Win the city title' }, { type: 'rbi', target: 2, label: 'Drive in 2 runs' }, { type: 'hr', target: 1, label: 'Walk it off with a homer' }],
     intro: [
@@ -134,7 +134,7 @@ export const CAREER: CareerLevel[] = [
     xp: 200,
   },
   {
-    id: 'c4', chapter: 4, title: 'Showcase Under the Lights', setting: 'Victory Field Â| July showcase', kind: 'bat', difficulty: 'allstar', hour: 21, weather: 'clear',
+    id: 'c4', chapter: 4, title: 'Showcase Under the Lights', setting: 'Victory Field · July showcase', kind: 'bat', difficulty: 'allstar', hour: 21, weather: 'clear',
     pitcher: PITCHERS.heat, setup: { innings: 1, startInning: 1, outs: 0, bases: [false, false, false], home: 0, away: 0 }, otherSideRunRate: 0,
     objectives: [{ type: 'ev', target: 100, label: 'Hit a ball 100+ mph' }, { type: 'hits', target: 1, label: 'Get a hit off 98' }, { type: 'hr', target: 1, label: 'Homer under the lights' }],
     intro: [
@@ -147,7 +147,7 @@ export const CAREER: CareerLevel[] = [
     xp: 240,
   },
   {
-    id: 'c5', chapter: 5, title: 'Rookie Ball Debut', setting: 'Drafted in the 4th round Â| first pro game', kind: 'bat', difficulty: 'allstar', hour: 13, weather: 'partly',
+    id: 'c5', chapter: 5, title: 'Rookie Ball Debut', setting: 'Drafted in the 4th round · first pro game', kind: 'bat', difficulty: 'allstar', hour: 13, weather: 'partly',
     pitcher: PITCHERS.pops, setup: { innings: 2, startInning: 1, outs: 0, bases: [false, false, false], home: 0, away: 0 }, otherSideRunRate: 0.3,
     objectives: [{ type: 'onbase', target: 2, label: 'Reach base twice' }, { type: 'win', target: 1, label: 'Win the game' }, { type: 'maxK', target: 1, label: 'Strike out once at most' }],
     intro: [
@@ -160,7 +160,7 @@ export const CAREER: CareerLevel[] = [
     xp: 260,
   },
   {
-    id: 'c6', chapter: 6, title: 'Emergency Arm', setting: 'Double-A Â| extra innings, bullpen empty', kind: 'pitch', difficulty: 'allstar', hour: 22, weather: 'overcast',
+    id: 'c6', chapter: 6, title: 'Emergency Arm', setting: 'Double-A · extra innings, bullpen empty', kind: 'pitch', difficulty: 'allstar', hour: 22, weather: 'overcast',
     lineup: LINEUPS.ironmen, arsenal: ['Four-Seam', 'Curveball', 'Changeup'], setup: { innings: 1, startInning: 12, outs: 0, bases: [false, false, false], home: 1, away: 0 }, otherSideRunRate: 0,
     objectives: [{ type: 'maxRuns', target: 0, label: 'Hold the one-run lead' }, { type: 'k', target: 1, label: 'Record a strikeout' }, { type: 'maxWalks', target: 0, label: 'No walks' }],
     intro: [
@@ -173,7 +173,7 @@ export const CAREER: CareerLevel[] = [
     xp: 280,
   },
   {
-    id: 'c7', chapter: 7, title: 'Rain in the Valley', setting: 'Double-A Â| steady rain', kind: 'bat', difficulty: 'allstar', hour: 19, weather: 'rain',
+    id: 'c7', chapter: 7, title: 'Rain in the Valley', setting: 'Double-A · steady rain', kind: 'bat', difficulty: 'allstar', hour: 19, weather: 'rain',
     pitcher: PITCHERS.reyes, setup: { innings: 2, startInning: 1, outs: 0, bases: [false, false, false], home: 0, away: 1 }, otherSideRunRate: 0.25,
     objectives: [{ type: 'win', target: 1, label: 'Win in the rain' }, { type: 'xbh', target: 1, label: 'Lift one for extra bases' }, { type: 'rbi', target: 2, label: 'Drive in 2 runs' }],
     intro: [
@@ -185,7 +185,7 @@ export const CAREER: CareerLevel[] = [
     xp: 300,
   },
   {
-    id: 'c8', chapter: 8, title: 'The Slump', setting: 'Triple-A Â| 0 for your last 21', kind: 'bat', difficulty: 'pro', hour: 18.5, weather: 'overcast',
+    id: 'c8', chapter: 8, title: 'The Slump', setting: 'Triple-A · 0 for your last 21', kind: 'bat', difficulty: 'pro', hour: 18.5, weather: 'overcast',
     pitcher: PITCHERS.sato, setup: { innings: 2, startInning: 1, outs: 0, bases: [false, false, false], home: 0, away: 0 }, otherSideRunRate: 0.25,
     objectives: [{ type: 'walks', target: 1, label: 'Draw a walk' }, { type: 'hits', target: 1, label: 'Break the slump with a hit' }, { type: 'maxK', target: 1, label: 'Strike out once at most' }],
     intro: [
@@ -197,7 +197,7 @@ export const CAREER: CareerLevel[] = [
     xp: 320,
   },
   {
-    id: 'c9', chapter: 9, title: 'Call-Up to Indy', setting: 'Victory Field Â| Triple-A debut', kind: 'bat', difficulty: 'pro', hour: 19, weather: 'clear',
+    id: 'c9', chapter: 9, title: 'Call-Up to Indy', setting: 'Victory Field · Triple-A debut', kind: 'bat', difficulty: 'pro', hour: 19, weather: 'clear',
     pitcher: PITCHERS.debut, setup: { innings: 3, startInning: 1, outs: 0, bases: [false, false, false], home: 0, away: 0 }, otherSideRunRate: 0.3,
     objectives: [{ type: 'win', target: 1, label: 'Win your hometown debut' }, { type: 'hits', target: 2, label: 'Two hits in front of the family' }, { type: 'hr', target: 1, label: 'Homer at Victory Field' }],
     intro: [
@@ -210,7 +210,7 @@ export const CAREER: CareerLevel[] = [
     xp: 360,
   },
   {
-    id: 'c10', chapter: 10, title: 'Rivalry Night', setting: 'Victory Field Â| bottom 9th, tied', kind: 'bat', difficulty: 'pro', hour: 21.5, weather: 'clear',
+    id: 'c10', chapter: 10, title: 'Rivalry Night', setting: 'Victory Field · bottom 9th, tied', kind: 'bat', difficulty: 'pro', hour: 21.5, weather: 'clear',
     pitcher: PITCHERS.jaxPro, setup: { innings: 1, startInning: 9, outs: 1, bases: [false, false, true], home: 3, away: 3 }, otherSideRunRate: 0,
     objectives: [{ type: 'win', target: 1, label: 'Walk it off' }, { type: 'rbi', target: 1, label: 'Drive in the winning run' }, { type: 'hr', target: 1, label: 'Walk-off home run' }],
     intro: [
@@ -222,7 +222,7 @@ export const CAREER: CareerLevel[] = [
     xp: 400,
   },
   {
-    id: 'c11', chapter: 11, title: 'Shutdown Inning', setting: 'Victory Field Â| playoffs, 9th inning', kind: 'pitch', difficulty: 'pro', hour: 21, weather: 'clear',
+    id: 'c11', chapter: 11, title: 'Shutdown Inning', setting: 'Victory Field · playoffs, 9th inning', kind: 'pitch', difficulty: 'pro', hour: 21, weather: 'clear',
     lineup: LINEUPS.monarchs, arsenal: ['Four-Seam', 'Slider', 'Changeup', 'Curveball'], setup: { innings: 1, startInning: 9, outs: 0, bases: [false, false, false], home: 2, away: 1 }, otherSideRunRate: 0,
     objectives: [{ type: 'maxRuns', target: 0, label: 'Save the game' }, { type: 'k', target: 2, label: 'Two strikeouts' }, { type: 'maxWalks', target: 0, label: 'No walks' }],
     intro: [
@@ -234,7 +234,7 @@ export const CAREER: CareerLevel[] = [
     xp: 420,
   },
   {
-    id: 'c12', chapter: 12, title: 'Championship Night', setting: 'Victory Field Â| title game', kind: 'bat', difficulty: 'pro', hour: 20.5, weather: 'clear',
+    id: 'c12', chapter: 12, title: 'Championship Night', setting: 'Victory Field · title game', kind: 'bat', difficulty: 'pro', hour: 20.5, weather: 'clear',
     pitcher: PITCHERS.professor, setup: { innings: 3, startInning: 7, outs: 0, bases: [false, false, false], home: 1, away: 2 }, otherSideRunRate: 0.2,
     objectives: [{ type: 'win', target: 1, label: 'Win the championship' }, { type: 'rbi', target: 2, label: 'Drive in 2 runs' }, { type: 'hr', target: 1, label: 'Hit a championship home run' }],
     intro: [

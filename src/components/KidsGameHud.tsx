@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Check, Flame, Pause, Play, RotateCcw, SlidersHorizontal, Trophy, X } from 'lucide-react';
+import { Check, Flame, Lightbulb, Lock, Pause, Play, RotateCcw, SlidersHorizontal, Trophy, X } from 'lucide-react';
 import { StrikeZonePad } from './StrikeZonePad';
 import { DuelControls } from './DuelControls';
 import type { AimZone, DifficultyMode, KidGameState, PlayableGameMode } from '../types/stadium';
 
 interface KidsGameHudProps {
   state: KidGameState;
+  unlockedIds?: string[];
+  coachTip?: string;
   onPitch: () => void;
   onSwing: () => void;
   onRestart: () => void;
@@ -22,6 +24,8 @@ interface KidsGameHudProps {
 
 export function KidsGameHud({
   state,
+  unlockedIds,
+  coachTip,
   onPitch,
   onSwing,
   onRestart,
@@ -90,7 +94,7 @@ export function KidsGameHud({
           className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-lg border border-white/14 px-2.5 py-2 shadow-xl"
           style={{ backgroundColor: 'rgba(11, 17, 26, 0.94)' }}
         >
-          <div className="flex items-center gap-0.5 rounded-md bg-white/8 p-0.5">
+          <div className="flex flex-wrap items-center justify-center gap-0.5 rounded-md bg-white/8 p-0.5">
             <button
               onClick={() => {
                 onChangeMode('practice');
@@ -114,6 +118,28 @@ export function KidsGameHud({
               HR Derby
             </button>
             <button
+              disabled={unlockedIds !== undefined && !unlockedIds.includes('mode_targets')}
+              onClick={() => {
+                onChangeMode('targets');
+                setShowOptions(false);
+              }}
+              title={
+                unlockedIds !== undefined && !unlockedIds.includes('mode_targets')
+                  ? 'Unlock after 1 on-field round or 100 XP'
+                  : 'Target Blitz Challenge'
+              }
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                unlockedIds !== undefined && !unlockedIds.includes('mode_targets')
+                  ? 'text-slate-500 cursor-not-allowed'
+                  : state.mode === 'targets'
+                    ? 'bg-amber-400 text-slate-950 font-semibold cursor-pointer'
+                    : 'text-slate-300 hover:bg-white/10 cursor-pointer'
+              }`}
+            >
+              {unlockedIds !== undefined && !unlockedIds.includes('mode_targets') && <Lock className="h-3 w-3" />}
+              Target Blitz
+            </button>
+            <button
               onClick={() => {
                 onChangeMode('match');
                 setShowOptions(false);
@@ -125,6 +151,28 @@ export function KidsGameHud({
               3-Inning Game
             </button>
             <button
+              disabled={unlockedIds !== undefined && !unlockedIds.includes('mode_clutch')}
+              onClick={() => {
+                onChangeMode('clutch');
+                setShowOptions(false);
+              }}
+              title={
+                unlockedIds !== undefined && !unlockedIds.includes('mode_clutch')
+                  ? 'Unlock after 2 rounds, 2 HRs, or 240 XP'
+                  : 'Bot 9th Walk-Off Clutch'
+              }
+              className={`inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                unlockedIds !== undefined && !unlockedIds.includes('mode_clutch')
+                  ? 'text-slate-500 cursor-not-allowed'
+                  : state.mode === 'clutch'
+                    ? 'bg-rose-500 text-white font-semibold cursor-pointer'
+                    : 'text-slate-300 hover:bg-white/10 cursor-pointer'
+              }`}
+            >
+              {unlockedIds !== undefined && !unlockedIds.includes('mode_clutch') && <Lock className="h-3 w-3" />}
+              9th Clutch
+            </button>
+            <button
               onClick={() => {
                 onChangeMode('duel');
                 setShowOptions(false);
@@ -133,7 +181,7 @@ export function KidsGameHud({
                 isDuel ? 'bg-[#b51e2e] text-white' : 'text-slate-300 hover:bg-white/10'
               }`}
             >
-              Pitcher's Duel
+              Pitcher&apos;s Duel
             </button>
             {onOpenCareer && (
               <button
@@ -150,20 +198,30 @@ export function KidsGameHud({
             )}
           </div>
           {!isCareer && <div className="flex items-center gap-0.5 rounded-md bg-white/8 p-0.5">
-            {(['easy', 'allstar', 'pro'] as DifficultyMode[]).map((d) => (
-              <button
-                key={d}
-                onClick={() => {
-                  onChangeDifficulty(d);
-                  setShowOptions(false);
-                }}
-                className={`rounded px-2 py-1 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap ${
-                  state.difficulty === d ? 'bg-[#164030] text-white' : 'text-slate-300 hover:bg-white/10'
-                }`}
-              >
-                {d === 'easy' ? 'Easy' : d === 'allstar' ? 'All-Star' : 'Pro'}
-              </button>
-            ))}
+            {(['easy', 'allstar', 'pro'] as DifficultyMode[]).map((d) => {
+              const proLocked = d === 'pro' && unlockedIds !== undefined && !unlockedIds.includes('diff_pro');
+              return (
+                <button
+                  key={d}
+                  disabled={proLocked}
+                  onClick={() => {
+                    onChangeDifficulty(d);
+                    setShowOptions(false);
+                  }}
+                  title={proLocked ? 'Unlock after 3 rounds or 340 XP' : undefined}
+                  className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    proLocked
+                      ? 'text-slate-500 cursor-not-allowed'
+                      : state.difficulty === d
+                        ? 'bg-[#164030] text-white cursor-pointer'
+                        : 'text-slate-300 hover:bg-white/10 cursor-pointer'
+                  }`}
+                >
+                  {proLocked && <Lock className="h-3 w-3" />}
+                  {d === 'easy' ? 'Easy' : d === 'allstar' ? 'All-Star' : 'Pro'}
+                </button>
+              );
+            })}
           </div>}
         </div>
       )}
@@ -228,6 +286,41 @@ export function KidsGameHud({
                 <span className="font-mono text-[#fbbf24]">{state.homeRuns} HR</span>
                 <span className="text-slate-500">·</span>
                 <span className="font-mono text-slate-300">Unscored</span>
+              </>
+            ) : state.mode === 'targets' ? (
+              <>
+                <span className="font-mono font-bold text-amber-300">TARGETS</span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono font-bold text-white">{state.score}</span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono text-emerald-300">
+                  {state.targetChallenge?.targetsHit ?? 0} hit
+                  {(state.targetChallenge?.combo ?? 0) > 1 ? ` (x${state.targetChallenge?.combo})` : ''}
+                </span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono text-sky-300">{state.pitchesLeft} left</span>
+                {state.targetChallenge?.targetName && (
+                  <>
+                    <span className="hidden sm:inline text-slate-500">·</span>
+                    <span className="hidden sm:inline font-mono text-[10px] text-amber-200">
+                      {state.targetChallenge.targetName}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : state.mode === 'clutch' ? (
+              <>
+                <span className="font-mono font-bold text-rose-300">CLUTCH</span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono font-bold text-white">
+                  {state.homeScore}–{state.awayScore}
+                </span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono text-[#fbbf24]">Bot 9</span>
+                <span className="text-slate-500">·</span>
+                <span className="font-mono text-sky-300">
+                  {state.balls}-{state.strikes} ({state.outs}O)
+                </span>
               </>
             ) : isDerby ? (
               <>
@@ -406,6 +499,12 @@ export function KidsGameHud({
             )}
           </div>
         </div>}
+        {coachTip && (
+          <div className="mt-1.5 flex items-center gap-1.5 border-t border-white/10 pt-1 text-[10.5px] text-emerald-200">
+            <Lightbulb className="h-3 w-3 shrink-0 text-amber-300" />
+            <span className="truncate">{coachTip}</span>
+          </div>
+        )}
       </div>
     </div>
   );

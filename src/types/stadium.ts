@@ -14,7 +14,13 @@ export type CameraPresetId =
   | 'frontgate'
   | 'parking'
   | 'traffic'
-  | 'construction';
+  | 'construction'
+  | 'helicopter'
+  | 'pitcher_cam'
+  | 'broadcast_booth'
+  | 'canal_skyline';
+
+export type CutsceneId = 'opening_flyover' | 'homerun_showcase' | 'fireworks_finale' | 'sellout_sweep';
 
 export type WeatherMode = 'clear' | 'partly' | 'overcast' | 'fog' | 'rain' | 'storm' | 'snow';
 
@@ -74,7 +80,7 @@ export interface GameSnapshot {
 }
 
 export type DifficultyMode = 'easy' | 'allstar' | 'pro';
-export type PlayableGameMode = 'practice' | 'derby' | 'match' | 'career' | 'duel';
+export type PlayableGameMode = 'practice' | 'derby' | 'match' | 'career' | 'duel' | 'targets' | 'clutch';
 export type PitchKind = string;
 export type AimZone = 'lf' | 'cf' | 'rf';
 
@@ -134,6 +140,14 @@ export interface KidGameState {
     pitchCount: number;
     fatigue: number;
     target?: { x: number; y: number };
+  };
+  targetChallenge?: {
+    targetName: string;
+    targetX: number;
+    targetZ: number;
+    radius: number;
+    combo: number;
+    targetsHit: number;
   };
 }
 

@@ -1,4 +1,8 @@
+import type { PlayableGameMode } from './stadium';
+
 export type OwnerTab = 'overview' | 'ops' | 'staff' | 'marketing' | 'deals';
+export type CompanyDifficulty = 'rookie' | 'minor_league' | 'pro';
+export type ExecSkillId = 'pricingSavvy' | 'opsEfficiency' | 'crowdMagnetism' | 'dealMaker';
 
 export interface StaffMember {
   id: string;
@@ -151,7 +155,7 @@ export interface ChallengeItem {
 
 export interface ScoreHistoryEntry {
   id: string;
-  mode: 'derby' | 'match' | 'practice' | 'career' | 'duel';
+  mode: PlayableGameMode;
   difficulty: 'easy' | 'allstar' | 'pro';
   score: number;
   homeRuns: number;
@@ -264,4 +268,6 @@ export interface FranchiseState {
   mascotEnergy: number; // 0..100
   opsBudgetPerGame: number;
   savedViews: SavedAnalyticsView[];
+  companyTier?: CompanyDifficulty;
+  execSkills?: Record<ExecSkillId, number>;
 }

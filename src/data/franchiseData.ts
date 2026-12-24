@@ -1,14 +1,28 @@
-import type { FranchiseState, GameDaySummary, LiveOpsCrisis, StandStatus } from '../types/franchise';
+import type {
+  CompanyDifficulty,
+  ExecSkillId,
+  FranchiseState,
+  GameDaySummary,
+  LiveOpsCrisis,
+  StandStatus,
+} from '../types/franchise';
+import { COMPANY_TIER_CONFIG } from './progression';
 
 export const FRANCHISE_STORAGE_KEY = 'victory-field-franchise-v1';
 export const STADIUM_CAPACITY = 14230;
 
-export function createInitialFranchiseState(): FranchiseState {
+export function createInitialFranchiseState(
+  companyTier: CompanyDifficulty = 'minor_league',
+  execSkills?: Record<ExecSkillId, number>,
+): FranchiseState {
+  const tierSpec = COMPANY_TIER_CONFIG[companyTier];
   return {
     day: 1,
     season: 1,
-    cash: 115000,
+    cash: tierSpec.startingCash,
     capacity: STADIUM_CAPACITY,
+    companyTier,
+    execSkills: execSkills ?? { pricingSavvy: 0, opsEfficiency: 0, crowdMagnetism: 0, dealMaker: 0 },
     ticketsSold: 4120,
     fillPct: Math.round((4120 / STADIUM_CAPACITY) * 100),
     ticketPrice: 18,
@@ -426,6 +440,8 @@ export function loadFranchiseState(): FranchiseState {
       mascotEnergy: parsed.mascotEnergy ?? base.mascotEnergy,
       opsBudgetPerGame: parsed.opsBudgetPerGame ?? base.opsBudgetPerGame,
       savedViews: Array.isArray(parsed.savedViews) && parsed.savedViews.length > 0 ? parsed.savedViews : base.savedViews,
+      companyTier: parsed.companyTier ?? 'minor_league',
+      execSkills: { ...base.execSkills!, ...(parsed.execSkills ?? {}) },
     };
   } catch {
     return createInitialFranchiseState();
@@ -474,29 +490,39 @@ export function estimateProjectedDemand(state: FranchiseState, weather: string):
   const modConc = (state.activeModifiers ?? []).reduce((s, m) => s + m.concessionBoost, 0);
   const modPriceTol = (state.activeModifiers ?? []).reduce((s, m) => s + m.priceToleranceBonus, 0);
 
-  const idealPrice = 18 + Math.round(state.reputation * 0.16) + upPriceTol + modPriceTol;
+  const tierSpec = COMPANY_TIER_CONFIG[state.companyTier ?? 'minor_league'];
+  const skills = state.execSkills ?? { pricingSavvy: 0, opsEfficiency: 0, crowdMagnetism: 0, dealMaker: 0 };
+
+  const idealPrice =
+    18 + Math.round(state.reputation * 0.16) + upPriceTol + modPriceTol + Math.round(skills.pricingSavvy * 1.5);
   const priceDiff = state.ticketPrice - idealPrice;
-  const priceFactor = Math.max(0.32, Math.min(1.36, 1 - priceDiff * 0.032));
+  const effectiveSensitivity = Math.max(0.015, tierSpec.priceSensitivity - skills.pricingSavvy * 0.002);
+  const priceFactor = Math.max(0.32, Math.min(1.36, 1 - priceDiff * effectiveSensitivity));
 
   const weatherFactor =
     weather === 'storm' ? 0.68 : weather === 'rain' ? 0.8 : weather === 'snow' ? 0.72 : weather === 'overcast' ? 0.94 : 1.03;
 
   const baseSeats = 2600 + state.reputation * 42 + state.buzz * 46;
   const staffFlat = mktStreet * 600 + salesGroup * 900 + modAtt;
-  const mult = 1 + mktVp * 0.12 + mktSocial * 0.07 + activeCampMult + modMult;
+  const mult = (1 + mktVp * 0.12 + mktSocial * 0.07 + activeCampMult + modMult + skills.crowdMagnetism * 0.05) * tierSpec.crowdDemandMult;
   const eventFlat = evt ? evt.attendanceBoost : 0;
 
   const rawSeats = (baseSeats * mult + staffFlat + eventFlat) * priceFactor * weatherFactor;
   const seats = Math.max(950, Math.min(state.capacity, Math.round(rawSeats)));
   const fillPct = Math.round((seats / state.capacity) * 100);
 
-  const payroll = state.staff
+  const rawPayroll = state.staff
     .filter((s) => s.hired && s.level > 0)
     .reduce((sum, s) => sum + s.salaryPerGame * s.level, 0);
+  const payroll = Math.round(rawPayroll * tierSpec.payrollMult * Math.max(0.75, 1 - skills.opsEfficiency * 0.04));
 
-  const sponsorTotal = state.sponsors.filter((sp) => sp.active).reduce((sum, sp) => sum + sp.payoutPerGame, 0);
+  const rawSponsorTotal = state.sponsors.filter((sp) => sp.active).reduce((sum, sp) => sum + sp.payoutPerGame, 0);
+  const sponsorTotal = Math.round(rawSponsorTotal * (1 + skills.dealMaker * 0.08));
 
-  const spendPerFan = Math.max(3, (6.4 + opsConc * 2.2 + upConc + modConc) * (1 + (evt ? evt.concessionMult : 0)));
+  const spendPerFan = Math.max(
+    3,
+    (6.4 + opsConc * 2.2 + upConc + modConc + skills.opsEfficiency * 0.7) * (1 + (evt ? evt.concessionMult : 0)),
+  );
 
   return { seats, fillPct, idealPrice, payroll, sponsorTotal, spendPerFan };
 }
@@ -531,19 +557,23 @@ export function simulateGameDay(prev: FranchiseState, weather: string): {
   const payroll = proj.payroll;
   const net = ticketRev + concessionRev + sponsorRev - payroll;
 
-  // Owner keeps (100 - equitySoldPct)% of profit when investors hold equity (losses still hit treasury cleanly)
-  const netToCash = net > 0 ? Math.round(net * (1 - prev.equitySoldPct * 0.004)) : net;
+  const tierSpec = COMPANY_TIER_CONFIG[prev.companyTier ?? 'minor_league'];
+  const skills = prev.execSkills ?? { pricingSavvy: 0, opsEfficiency: 0, crowdMagnetism: 0, dealMaker: 0 };
+
+  // Owner keeps (100 - equitySoldPct)% of profit when investors hold equity (losses scaled by tier loss bleed)
+  const netToCash = net > 0 ? Math.round(net * (1 - prev.equitySoldPct * 0.004)) : Math.round(net * tierSpec.lossBleedMult);
 
   const baseBuzzFloor = 22 + prev.upgrades.filter((u) => u.purchased).reduce((s, u) => s + u.buzzBaseBoost, 0);
-  const buzzDecay = Math.max(2, 9 - djLvl * 1.6);
+  const buzzDecay = Math.max(2, 9 - djLvl * 1.6 - skills.crowdMagnetism * 0.5);
   const campBuzz = prev.campaigns.filter((c) => c.remainingDays > 0).reduce((s, c) => s + Math.round(c.buzzBoost * 0.4), 0);
   const newBuzz = Math.max(
     baseBuzzFloor,
     Math.min(100, Math.round(prev.buzz - buzzDecay + socialLvl * 3 + campBuzz + (won ? 7 : -2) + (isNewSellout ? 10 : 0) + (evt ? Math.round(evt.buzzBoost * 0.5) : 0))),
   );
+  const repBonus = skills.dealMaker * 0.35;
   const newRep = Math.max(
     15,
-    Math.min(100, Math.round(prev.reputation + (won ? 1.6 : -0.6) + (isNewSellout ? 3 : 0) + (fillPct >= 75 ? 1 : 0) + (evt ? evt.repBoost * 0.5 : 0))),
+    Math.min(100, Math.round(prev.reputation + (won ? 1.6 + repBonus : -0.6) + (isNewSellout ? 3 : 0) + (fillPct >= 75 ? 1 : 0) + (evt ? evt.repBoost * 0.5 : 0))),
   );
 
   const summary: GameDaySummary = {
@@ -727,14 +757,16 @@ export function tickLiveStands(
 } {
   const fillFactor = Math.max(0.28, state.fillPct / 100);
   const opsLvl = state.staff.find((s) => s.id === 'ops-conc')?.level ?? 0;
-  const speedBonus = 1 + opsLvl * 0.12;
+  const opsSkill = state.execSkills?.opsEfficiency ?? 0;
+  const tierDrainMult = state.companyTier === 'rookie' ? 0.8 : state.companyTier === 'pro' ? 1.18 : 1.0;
+  const speedBonus = 1 + opsLvl * 0.12 + opsSkill * 0.08;
   let cashEarned = 0;
   let queuePenalty = 0;
 
   const stands = (state.liveStands ?? []).map((st) => {
     const weatherHotBoost =
       (weather === 'rain' || weather === 'snow') && st.kind === 'food' ? 1.25 : 1.0;
-    const drain = (1.6 + fillFactor * 4.4) * weatherHotBoost * (st.kind === 'merch' ? 1.08 : 1.0);
+    const drain = (1.6 + fillFactor * 4.4) * weatherHotBoost * tierDrainMult * (st.kind === 'merch' ? 1.08 : 1.0);
     const nextInv = Math.max(4, Math.round(st.inventoryPct - drain));
 
     const demandLoad = (3.5 + fillFactor * 7.8) * (st.kind === 'food' ? 1.05 : 0.95);

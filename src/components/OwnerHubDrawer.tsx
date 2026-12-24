@@ -9,6 +9,8 @@ import {
   Eye,
   Flame,
   Handshake,
+  Lightbulb,
+  Lock,
   Megaphone,
   Minus,
   PackagePlus,
@@ -28,7 +30,8 @@ import {
   exportFranchiseCsv,
   formatMoney,
 } from '../data/franchiseData';
-import type { FranchiseState, OwnerTab, SavedAnalyticsView } from '../types/franchise';
+import { COMPANY_TIER_CONFIG } from '../data/progression';
+import type { CompanyDifficulty, FranchiseState, OwnerTab, SavedAnalyticsView } from '../types/franchise';
 import type { CameraPresetId, GameSnapshot } from '../types/stadium';
 
 interface OwnerHubDrawerProps {
@@ -39,10 +42,14 @@ interface OwnerHubDrawerProps {
   weather: string;
   autoSim: boolean;
   opsHeatmapVisible: boolean;
+  coachTipsOn?: boolean;
+  unlockedIds?: string[];
   onToggleOpsHeatmap: () => void;
   onToggleAutoSim: () => void;
   onRunGameDay: () => void;
   onChangeTicketPrice: (price: number) => void;
+  onChangeCompanyTier?: (tier: CompanyDifficulty, resetSeason: boolean) => void;
+  onOpenWalkthrough?: () => void;
   onHireOrUpgradeStaff: (staffId: string) => void;
   onLaunchCampaign: (campaignId: string) => void;
   onBookEvent: (eventId: string) => void;
@@ -68,10 +75,14 @@ export function OwnerHubDrawer({
   weather,
   autoSim,
   opsHeatmapVisible,
+  coachTipsOn,
+  unlockedIds,
   onToggleOpsHeatmap,
   onToggleAutoSim,
   onRunGameDay,
   onChangeTicketPrice,
+  onChangeCompanyTier,
+  onOpenWalkthrough,
   onHireOrUpgradeStaff,
   onLaunchCampaign,
   onBookEvent,
@@ -276,6 +287,63 @@ export function OwnerHubDrawer({
       <div className="vf-scroll flex-1 overflow-y-auto px-4 py-3 space-y-4">
         {tab === 'overview' && (
           <>
+            {onChangeCompanyTier && (
+              <div className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-semibold text-slate-200">Company Complexity Tier</span>
+                  <span className="text-[10.5px] text-amber-300 font-mono">
+                    {COMPANY_TIER_CONFIG[state.companyTier ?? 'minor_league'].label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(['rookie', 'minor_league', 'pro'] as CompanyDifficulty[]).map((t) => {
+                    const spec = COMPANY_TIER_CONFIG[t];
+                    const isLocked = t === 'pro' && unlockedIds !== undefined && !unlockedIds.includes('tier_pro');
+                    const active = (state.companyTier ?? 'minor_league') === t;
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        disabled={isLocked}
+                        onClick={() => onChangeCompanyTier(t, false)}
+                        title={isLocked ? 'Simulate 4 game days or reach 300 XP to unlock Pro Executive' : spec.tagline}
+                        className={`inline-flex items-center justify-center gap-1 rounded px-2 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          isLocked
+                            ? 'bg-white/5 text-slate-500 cursor-not-allowed'
+                            : active
+                              ? 'bg-amber-500 text-slate-950 cursor-default'
+                              : 'bg-white/8 text-slate-300 hover:bg-white/16 cursor-pointer'
+                        }`}
+                      >
+                        {isLocked && <Lock className="h-3 w-3" />}
+                        {t === 'rookie' ? 'Rookie' : t === 'minor_league' ? 'Minor Lg' : 'Pro'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {coachTipsOn && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-100">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <Lightbulb className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>
+                    Coach Tip: Keep tickets near ~${proj.idealPrice} to build sellout momentum before raising premium pricing.
+                  </span>
+                </div>
+                {onOpenWalkthrough && (
+                  <button
+                    type="button"
+                    onClick={onOpenWalkthrough}
+                    className="rounded bg-emerald-500/25 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Guide
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Interactive Victory Field Crowd Mood Seating Map */}
             <section className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
               <div className="flex items-center justify-between text-[11px] mb-1.5">
@@ -668,6 +736,25 @@ export function OwnerHubDrawer({
 
         {tab === 'ops' && (
           <div className="space-y-3">
+            {coachTipsOn && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-100">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <Lightbulb className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>
+                    Coach Tip: Move spare shifts to stands with 6+ min queues before spending cash on rush restocks.
+                  </span>
+                </div>
+                {onOpenWalkthrough && (
+                  <button
+                    type="button"
+                    onClick={onOpenWalkthrough}
+                    className="rounded bg-emerald-500/25 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Guide
+                  </button>
+                )}
+              </div>
+            )}
             {/* Live Ops Header Bar: 3D Beacon Heatmap + Reserve Shifts + Mascot Energy */}
             <div className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -942,6 +1029,25 @@ export function OwnerHubDrawer({
 
         {tab === 'deals' && (
           <div className="space-y-4">
+            {coachTipsOn && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-400/25 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-100">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <Lightbulb className="h-3.5 w-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>
+                    Coach Tip: Sponsors give cash with 0% dilution; save investor equity for high-growth upgrades.
+                  </span>
+                </div>
+                {onOpenWalkthrough && (
+                  <button
+                    type="button"
+                    onClick={onOpenWalkthrough}
+                    className="rounded bg-emerald-500/25 px-2 py-1 text-[10px] font-bold text-emerald-200 hover:bg-emerald-500/40 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    Guide
+                  </button>
+                )}
+              </div>
+            )}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h3 className="text-xs font-semibold text-[#d4a34b]">Sponsors</h3>
@@ -950,7 +1056,11 @@ export function OwnerHubDrawer({
                 </span>
               </div>
               {state.sponsors.map((sp) => {
-                const eligible = state.fillPct >= sp.minFillPct && state.reputation >= sp.minRep;
+                const flagshipLocked =
+                  sp.tier === 'Flagship' &&
+                  unlockedIds !== undefined &&
+                  !unlockedIds.includes('deal_flagship');
+                const eligible = state.fillPct >= sp.minFillPct && state.reputation >= sp.minRep && !flagshipLocked;
                 return (
                   <div key={sp.id} className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
                     <div className="min-w-0">
@@ -962,7 +1072,12 @@ export function OwnerHubDrawer({
                       <div className="text-[10px] font-mono text-emerald-300 mt-0.5">
                         {formatMoney(sp.signingBonus)} bonus + {formatMoney(sp.payoutPerGame)}/game
                       </div>
-                      {!sp.active && !eligible && (
+                      {!sp.active && flagshipLocked ? (
+                        <div className="text-[10px] text-amber-300/85 mt-0.5 inline-flex items-center gap-1">
+                          <Lock className="h-3 w-3" />
+                          Sell out 1 game or earn 420 XP to unlock Flagship deals
+                        </div>
+                      ) : !sp.active && !eligible && (
                         <div className="text-[10px] text-amber-300/80 mt-0.5">
                           Needs {sp.minFillPct}% fill & {sp.minRep} rep
                         </div>
@@ -979,7 +1094,7 @@ export function OwnerHubDrawer({
                             : 'bg-white/8 text-slate-500 cursor-not-allowed'
                       }`}
                     >
-                      {sp.active ? 'Signed' : 'Sign'}
+                      {sp.active ? 'Signed' : flagshipLocked ? 'Locked' : 'Sign'}
                     </button>
                   </div>
                 );

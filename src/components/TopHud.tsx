@@ -4,6 +4,7 @@ import {
   Calendar,
   CircleDot,
   Clock,
+  Gamepad2,
   HelpCircle,
   History,
   MapPin,
@@ -34,8 +35,10 @@ interface TopHudProps {
   dayPeriodLabel: string;
   trafficLabel?: string;
   trafficHeavy?: boolean;
+  rankLevel?: number;
   onToggleOwner: () => void;
   onTogglePlayGame: () => void;
+  onOpenPlayHub?: () => void;
   onOpenCareer?: () => void;
   onToggleAudio: () => void;
   onToggleMusic: () => void;
@@ -70,8 +73,10 @@ export function TopHud({
   dayPeriodLabel,
   trafficLabel,
   trafficHeavy,
+  rankLevel,
   onToggleOwner,
   onTogglePlayGame,
+  onOpenPlayHub,
   onOpenCareer,
   onToggleAudio,
   onToggleMusic,
@@ -177,6 +182,20 @@ export function TopHud({
           <Briefcase className="h-3.5 w-3.5 shrink-0" />
           <span className="hidden sm:inline">Office</span>
         </button>
+        {onOpenPlayHub && (
+          <button
+            onClick={onOpenPlayHub}
+            title="Play Modes, Company Tiers, Unlocks & Cutscenes"
+            aria-label="Open Modes & Progression Hub"
+            className="flex items-center gap-1 rounded-md bg-emerald-500 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Gamepad2 className="h-3.5 w-3.5 shrink-0" />
+            <span>Modes</span>
+            {rankLevel && rankLevel > 1 ? (
+              <span className="hidden md:inline font-mono text-[10px] opacity-80">Lv{rankLevel}</span>
+            ) : null}
+          </button>
+        )}
         <button
           onClick={onTogglePlayGame}
           title={isPlayingGame ? 'Leave batting box (B)' : 'Step up to bat (B)'}
