@@ -663,18 +663,17 @@ export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
       }
     }
 
-    // Soft additive volumetric beam cone (visible at dusk/night!)
+    // Subtle high-altitude beam flare (visible at dusk/night without obscuring field)
     const coneMat = new THREE.MeshBasicMaterial({
       color: 0xfff4d6,
       alphaMap: coneTex,
       transparent: true,
       opacity: 0,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
     });
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(62, 165, 16, 1, true), coneMat);
-    cone.position.set(0, mastH - 60, 56);
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(16, 48, 16, 1, true), coneMat);
+    cone.position.set(0, mastH - 20, 18);
     cone.rotation.x = -Math.PI * 0.34;
     floodlightCones.push(cone);
     tGroup.add(cone);

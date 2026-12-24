@@ -135,7 +135,11 @@ export class RiggedPlayers {
       const c =
         src.name === 'Skin' ? SKINS[skinIdx % SKINS.length] : src.name === 'Hair' ? HAIRS[(skinIdx * 3) % HAIRS.length] : TEAM_COLORS[team]?.[src.name];
       if (c !== undefined) m.color.setHex(c);
-      m.envMapIntensity = 0.8;
+      m.envMapIntensity = 0.28;
+      if (src.name !== 'Helmet' && src.name !== 'Shoes') {
+        m.roughness = Math.max(m.roughness ?? 0.72, 0.82);
+        m.metalness = 0;
+      }
       this.matCache.set(key, m);
     }
     return m;
