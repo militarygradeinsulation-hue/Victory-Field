@@ -11,6 +11,7 @@ import {
   GitBranch,
   GraduationCap,
   Handshake,
+  History,
   Mic,
   RefreshCw,
   Search,
@@ -25,6 +26,7 @@ import {
   type EntertainerAct,
   type SeasonScheduleItem,
 } from '../data/indySchedule';
+import type { HistoricalGame } from '../data/historicalGames';
 import { formatMoney } from '../data/franchiseData';
 import {
   AVAILABLE_AI_VOICES,
@@ -34,8 +36,19 @@ import {
   type VoiceStylePreset,
 } from '../engine/commentator';
 import type { FranchiseState } from '../types/franchise';
+import type { VenueDrawerTab } from '../types/stadium';
+import { HistoricalGamesPanel, type HistoricalPlaybackSnapshot } from './HistoricalGamesPanel';
+import { IndyAiHubPanel } from './IndyAiHubPanel';
 
-export type StudioTab = 'schedule' | 'entertainers' | 'trail' | 'board' | 'academy' | 'voice';
+export type StudioTab =
+  | 'schedule'
+  | 'historical'
+  | 'ai-hub'
+  | 'entertainers'
+  | 'trail'
+  | 'board'
+  | 'academy'
+  | 'voice';
 
 interface LiveIndySyncResult {
   summary: string;
@@ -71,6 +84,15 @@ interface FranchiseStudioModalProps {
   onUpdateVoice: (persona: CommentatorPersona, voiceId: string) => void;
   onUpdateStylePreset: (preset: VoiceStylePreset) => void;
   onPreviewVoice: (text: string, persona: CommentatorPersona, voiceId?: string) => void;
+  historicalPlayback: HistoricalPlaybackSnapshot;
+  onStartHistoricalGame: (game: HistoricalGame, startIndex?: number, autoPlay?: boolean) => void;
+  onPlayHistoricalIndex: (index: number) => void;
+  onNextHistoricalPlay: () => void;
+  onPrevHistoricalPlay: () => void;
+  onToggleHistoricalAuto: (auto: boolean) => void;
+  onStopHistoricalGame: () => void;
+  onFocusLandmark: (landmarkId: string) => void;
+  onOpenDrawer: (tab: VenueDrawerTab) => void;
 }
 
 export function FranchiseStudioModal({
@@ -92,6 +114,15 @@ export function FranchiseStudioModal({
   onUpdateVoice,
   onUpdateStylePreset,
   onPreviewVoice,
+  historicalPlayback,
+  onStartHistoricalGame,
+  onPlayHistoricalIndex,
+  onNextHistoricalPlay,
+  onPrevHistoricalPlay,
+  onToggleHistoricalAuto,
+  onStopHistoricalGame,
+  onFocusLandmark,
+  onOpenDrawer,
 }: FranchiseStudioModalProps) {
   const [tab, setTab] = useState<StudioTab>(initialTab);
   const [syncingIndy, setSyncingIndy] = useState(false);
@@ -235,6 +266,8 @@ export function FranchiseStudioModal({
 
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
     { id: 'schedule', label: 'Schedule', icon: <Calendar className="h-3.5 w-3.5" /> },
+    { id: 'historical', label: 'Replay Games', icon: <History className="h-3.5 w-3.5" /> },
+    { id: 'ai-hub', label: 'Indy AI Hub', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'entertainers', label: 'Entertainers', icon: <Handshake className="h-3.5 w-3.5" /> },
     { id: 'trail', label: `Trail (${decisionTrail.length})`, icon: <GitBranch className="h-3.5 w-3.5" /> },
     { id: 'board', label: `Board ${boardReport.score}`, icon: <Users className="h-3.5 w-3.5" /> },
@@ -1083,6 +1116,28 @@ export function FranchiseStudioModal({
                 </div>
               </div>
             </div>
+          )}
+          {tab === 'historical' && (
+            <HistoricalGamesPanel
+              playback={historicalPlayback}
+              onStartGame={onStartHistoricalGame}
+              onPlayIndex={onPlayHistoricalIndex}
+              onNextPlay={onNextHistoricalPlay}
+              onPrevPlay={onPrevHistoricalPlay}
+              onToggleAuto={onToggleHistoricalAuto}
+              onStopReplay={onStopHistoricalGame}
+              onWatchIn3D={onClose}
+            />
+          )}
+
+          {tab === 'ai-hub' && (
+            <IndyAiHubPanel
+              onFocusLandmark={onFocusLandmark}
+              onJumpToHistoricalTab={() => setTab('historical')}
+              onJumpToAcademyTab={() => setTab('academy')}
+              onOpenDrawer={onOpenDrawer}
+              onCloseModal={onClose}
+            />
           )}
         </div>
       </div>

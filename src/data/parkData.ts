@@ -143,8 +143,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'parking',
     label: 'Parking',
-    position: [-335, 92, 310],
-    target: [-225, 4, 178],
+    position: [-365, 92, 345],
+    target: [-260, 4, 232],
     fov: 50,
     description: 'SW surface parking lot — watch cars circle and queue during busy arrivals',
   },

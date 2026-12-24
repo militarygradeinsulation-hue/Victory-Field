@@ -5,6 +5,7 @@ import {
   CircleDot,
   Clock,
   HelpCircle,
+  History,
   MapPin,
   Mic,
   MicOff,
@@ -42,6 +43,7 @@ interface TopHudProps {
   onOpenMap: () => void;
   onOpenGuide: () => void;
   onOpenStudio: () => void;
+  onOpenHistory: () => void;
   onOpenDrawer: (tab: VenueDrawerTab) => void;
 }
 
@@ -77,6 +79,7 @@ export function TopHud({
   onOpenMap,
   onOpenGuide,
   onOpenStudio,
+  onOpenHistory,
   onOpenDrawer,
 }: TopHudProps) {
   return (
@@ -133,9 +136,9 @@ export function TopHud({
           </div>
           <div className="flex items-center justify-center px-2.5 border-l border-white/10" title="Bases">
             <div className="relative h-6 w-6">
-              <span className="absolute left-1/2 top-0 -translate-x-1/2"><BaseDot on={game.bases[1]} /></span>
-              <span className="absolute right-0 top-1/2 -translate-y-1/2"><BaseDot on={game.bases[2]} /></span>
-              <span className="absolute left-0 top-1/2 -translate-y-1/2"><BaseDot on={game.bases[0]} /></span>
+              <span className="absolute left-1/2 top-0 -translate-x-1/2"><BaseDot on={Boolean(game.bases?.[1])} /></span>
+              <span className="absolute right-0 top-1/2 -translate-y-1/2"><BaseDot on={Boolean(game.bases?.[2])} /></span>
+              <span className="absolute left-0 top-1/2 -translate-y-1/2"><BaseDot on={Boolean(game.bases?.[0])} /></span>
             </div>
           </div>
         </div>
@@ -198,9 +201,18 @@ export function TopHud({
           </button>
         )}
         <button
+          onClick={onOpenHistory}
+          aria-label="Real Historical Indians Games"
+          title="Replay Real Indianapolis Indians Games in 3D"
+          className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-amber-200 hover:bg-white/12 transition-colors cursor-pointer shrink-0"
+        >
+          <History className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#d4a34b]" />
+          <span className="hidden xl:inline">History</span>
+        </button>
+        <button
           onClick={onOpenStudio}
-          aria-label="Franchise Studio: Schedule, Entertainers, Trail, Board, Academy & Voice"
-          title="Schedule, Entertainers, Decision Trail, Board & AI Voice"
+          aria-label="Franchise Studio: Schedule, Replay Games, Indy AI Hub, Trail & Voice"
+          title="Schedule, Replay Games, Indy AI Hub, Trail, Board & AI Voice"
           className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-semibold text-[#fef3c7] hover:bg-white/12 transition-colors cursor-pointer shrink-0"
         >
           <Calendar className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-[#d4a34b]" />

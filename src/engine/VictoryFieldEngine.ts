@@ -38,6 +38,9 @@ import { PITCHES, gauss, inZone, type PitchType, type PitcherProfile, type Throw
 import { choosePitch, learn, newHitterBook, type HitterBook } from './batting/pitcherBrain';
 import { aiHitterSwing, callPlay, evaluateSwing, type AiHitter, type Contact, type PlayCall, type SwingInput } from './batting/contact';
 import { DUEL_ARSENAL, DUEL_LINEUP, QUICK_PITCHER, type CareerLevel } from '../data/careerData';
+import { INDIANAPOLIS_LANDMARKS } from '../data/landmarks';
+import { TRUE_SCALE_PLAZA_Y } from '../data/trueScalePark';
+import type { HistoricalGame, HistoricalPlayEvent } from '../data/historicalGames';
 
 export interface EngineCallbacks {
   onGameUpdate: (state: GameSnapshot) => void;
@@ -48,6 +51,13 @@ export interface EngineCallbacks {
   onBattingBoost?: (buzzDelta: number, cashBonus: number, reason: string) => void;
   onCommentary?: (text: string, persona?: 'pbp' | 'analyst' | 'hint', priority?: boolean) => void;
   onReplayChanged?: (active: boolean, label?: string) => void;
+  onHistoricalUpdate?: (state: {
+    active: boolean;
+    game: HistoricalGame | null;
+    playIndex: number;
+    autoPlay: boolean;
+    phase: 'idle' | 'playing' | 'cooldown';
+  }) => void;
   onRoundFinished?: (entry: {
     mode: PlayableGameMode;
     difficulty: DifficultyMode;
@@ -261,6 +271,12 @@ export class VictoryFieldEngine {
   private fans!: FanCrowd;
   private lastFanUpdate = 0;
   private trafficLevel = 0.3;
+  private historicalGame: HistoricalGame | null = null;
+  private historicalIndex = 0;
+  private historicalAuto = true;
+  private historicalStage: 'idle' | 'playing' | 'cooldown' = 'idle';
+  private historicalCooldown = 0;
+  private pendingHistoricalPlay: HistoricalPlayEvent | null = null;
   private constructionActive = false;
 
   // Instant Replay recording buffer (stores last batted ball flight path)
@@ -449,31 +465,52 @@ export class VictoryFieldEngine {
     air.add(blimp);
 
     const heli = new THREE.Group();
-    const heliBodyMat = new THREE.MeshStandardMaterial({ color: 0xe7ebef, roughness: 0.35, metalness: 0.2 });
-    const heliDark = new THREE.MeshStandardMaterial({ color: 0x2b3440, roughness: 0.6, metalness: 0.2 });
-    const heliBody = new THREE.Mesh(new THREE.BoxGeometry(18, 8, 8), heliBodyMat);
-    heliBody.position.y = 2;
-    heli.add(heliBody);
-    const heliNose = new THREE.Mesh(new THREE.BoxGeometry(8, 6, 6), heliBodyMat);
-    heliNose.position.set(12, 1.5, 0);
-    heli.add(heliNose);
-    const heliTail = new THREE.Mesh(new THREE.BoxGeometry(22, 3, 3), heliBodyMat);
-    heliTail.position.set(-18, 3.5, 0);
+    heli.rotation.order = 'YXZ';
+    const heliBodyMat = new THREE.MeshStandardMaterial({ color: 0xe7ebef, roughness: 0.34, metalness: 0.22 });
+    const heliStripeMat = new THREE.MeshStandardMaterial({ color: 0xb51e2e, roughness: 0.45, metalness: 0.15 });
+    const heliCanopyMat = new THREE.MeshStandardMaterial({ color: 0x16293d, roughness: 0.18, metalness: 0.55 });
+    const heliDark = new THREE.MeshStandardMaterial({ color: 0x26303d, roughness: 0.58, metalness: 0.24 });
+    // +Z is forward nose!
+    const heliCabin = new THREE.Mesh(new THREE.BoxGeometry(8.5, 7.6, 17), heliBodyMat);
+    heliCabin.position.set(0, 2.2, 0);
+    heli.add(heliCabin);
+    const heliAccent = new THREE.Mesh(new THREE.BoxGeometry(8.8, 1.5, 16), heliStripeMat);
+    heliAccent.position.set(0, 1.4, -0.2);
+    heli.add(heliAccent);
+    const heliCanopy = new THREE.Mesh(new THREE.SphereGeometry(4.3, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), heliCanopyMat);
+    heliCanopy.rotation.x = Math.PI * 0.45;
+    heliCanopy.scale.set(0.95, 1.28, 0.9);
+    heliCanopy.position.set(0, 1.9, 8.2);
+    heli.add(heliCanopy);
+    const heliTail = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 2.1, 22, 8), heliBodyMat);
+    heliTail.rotation.x = Math.PI / 2;
+    heliTail.position.set(0, 3.6, -18.5);
     heli.add(heliTail);
-    const heliSkidGeo = new THREE.BoxGeometry(20, 0.8, 1);
-    const skidL = new THREE.Mesh(heliSkidGeo, heliDark); skidL.position.set(2, -3.5, 4); heli.add(skidL);
-    const skidR = new THREE.Mesh(heliSkidGeo, heliDark); skidR.position.set(2, -3.5, -4); heli.add(skidR);
-    const rotorMast = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.6, 4, 8), heliDark);
-    rotorMast.position.set(0, 8, 0);
+    const heliFin = new THREE.Mesh(new THREE.BoxGeometry(1.1, 6.5, 4.2), heliStripeMat);
+    heliFin.position.set(0, 6.2, -28);
+    heliFin.rotation.x = -0.25;
+    heli.add(heliFin);
+    const heliSkidGeo = new THREE.BoxGeometry(0.9, 0.8, 21);
+    const skidL = new THREE.Mesh(heliSkidGeo, heliDark); skidL.position.set(3.8, -3.5, 1.5); heli.add(skidL);
+    const skidR = new THREE.Mesh(heliSkidGeo, heliDark); skidR.position.set(-3.8, -3.5, 1.5); heli.add(skidR);
+    [-4, 5].forEach((sz) => {
+      [-3.8, 3.8].forEach((sx) => {
+        const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 3.4, 6), heliDark);
+        strut.position.set(sx, -1.8, sz);
+        heli.add(strut);
+      });
+    });
+    const rotorMast = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.7, 4.2, 8), heliDark);
+    rotorMast.position.set(0, 7.6, 0);
     heli.add(rotorMast);
     const heliRotor = new THREE.Group();
-    heliRotor.position.set(0, 10, 0);
-    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(52, 0.25, 2.2), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
-    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.25, 52), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
+    heliRotor.position.set(0, 9.8, 0);
+    const blade1 = new THREE.Mesh(new THREE.BoxGeometry(52, 0.25, 2.1), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
+    const blade2 = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.25, 52), new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.5 }));
     heliRotor.add(blade1); heliRotor.add(blade2);
     heli.add(heliRotor);
-    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.4, 7, 1.2), heliDark);
-    tailRotor.position.set(-28, 4.5, 1.8);
+    const tailRotor = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.5, 1.2), heliDark);
+    tailRotor.position.set(1.2, 6.4, -29.2);
     heli.add(tailRotor);
     heli.position.set(500, 220, 300);
     air.add(heli);
@@ -481,13 +518,13 @@ export class VictoryFieldEngine {
     this.scene.add(air);
     this.airTraffic = { blimp, heli, heliRotor, heliBlade2: tailRotor };
 
-    // Ambient pedestrians around the plaza/sidewalks (simple lively walkers)
+    // Ambient pedestrians strolling along plazas and concourse walkways (grounded on TRUE_SCALE_PLAZA_Y)
     const walkerColors = [0xdbe4f0, 0xf2c57c, 0x8fb7ff, 0xf28b82, 0xc7f0d8, 0xffffff];
     const walkerPaths: Array<[number, number, number, number]> = [
-      [-120, 150, 120, 150], [ -80, 165, 160, 165], [220, 210, 340, 210], [-260, 210, -160, 210],
-      [80, 120, 80, 220], [-40, 130, -40, 230], [260, 140, 260, 300], [-300, 140, -300, 260],
-      [-180, 235, 40, 235], [140, 245, 320, 245], [-340, 260, -180, 260], [60, 280, 200, 280],
-      [-20, 110, 120, 110], [300, 120, 420, 120],
+      [-115, 142, 115, 142], [-85, 160, 145, 160], [185, 130, 315, 130], [-195, 128, -95, 128],
+      [95, 110, 95, 195], [-65, 115, -65, 205], [-210, -415, 20, -415], [40, -418, 220, -418],
+      [-285, -145, -285, -15], [295, -165, 295, -35], [-165, 200, 55, 200], [135, 195, 295, 195],
+      [-20, 108, 120, 108], [260, 95, 365, 95],
     ];
     walkerPaths.forEach((p, i) => {
       const g = new THREE.Group();
@@ -497,9 +534,9 @@ export class VictoryFieldEngine {
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), new THREE.MeshStandardMaterial({ color: 0xf1d6c3, roughness: 0.7 }));
       head.position.y = 2.75;
       g.add(head);
-      g.position.set(p[0], 0, p[1]);
+      g.position.set(p[0], TRUE_SCALE_PLAZA_Y, p[1]);
       this.scene.add(g);
-      this.ambientWalkers.push({ group: g, ax: p[0], az: p[1], bx: p[2], bz: p[3], t: Math.random(), speed: 0.015 + Math.random() * 0.02, dir: Math.random() > 0.5 ? 1 : -1 });
+      this.ambientWalkers.push({ group: g, ax: p[0], az: p[1], bx: p[2], bz: p[3], t: Math.random(), speed: 0.014 + Math.random() * 0.018, dir: Math.random() > 0.5 ? 1 : -1 });
     });
 
     // Subtle crisp 3D strike-zone frame visible only in batting mode
@@ -986,8 +1023,8 @@ export class VictoryFieldEngine {
     }
 
     if (kind === 'parking') {
-      this.camGoalTarget.set(-228, 3, 178);
-      this.camGoalPos.set(-340, 88, 305);
+      this.camGoalTarget.set(-260, 3, 232);
+      this.camGoalPos.set(-365, 92, 345);
       this.camGoalFov = this.getResponsiveFov(50, aspect);
       this.activePreset = 'parking';
       this.camTransitioning = true;
@@ -1038,6 +1075,146 @@ export class VictoryFieldEngine {
     }
 
     this.setCameraPreset(kind === 'merch' ? 'teamstore' : 'concessions');
+  }
+
+  public focusLandmark(landmarkId: string) {
+    const lm = INDIANAPOLIS_LANDMARKS.find((l) => l.id === landmarkId);
+    if (!lm) return;
+    this.userManualHold = false;
+    this.controls.autoRotate = false;
+    this.callbacks.onAutoRotateChanged?.(false);
+    const aspect = Math.max(0.35, this.container.clientWidth / Math.max(1, this.container.clientHeight));
+    this.camGoalTarget.set(lm.worldTarget[0], lm.worldTarget[1], lm.worldTarget[2]);
+    this.camGoalPos.set(lm.cameraPos[0], lm.cameraPos[1], lm.cameraPos[2]);
+    this.camGoalFov = this.getResponsiveFov(lm.fov ?? 48, aspect);
+    this.camTransitioning = true;
+    this.callbacks.onCommentary?.(`Camera sweeping to ${lm.name} — ${lm.address}.`, 'hint');
+  }
+
+  // =========================================================================
+  // HISTORICAL INDIANAPOLIS INDIANS PLAY-BY-PLAY REPLAY ENGINE
+  // =========================================================================
+  private emitHistoricalState() {
+    this.callbacks.onHistoricalUpdate?.({
+      active: Boolean(this.historicalGame),
+      game: this.historicalGame,
+      playIndex: this.historicalIndex,
+      autoPlay: this.historicalAuto,
+      phase: this.historicalStage,
+    });
+  }
+
+  public startHistoricalGame(game: HistoricalGame, startIndex = 0, autoPlay = true) {
+    this.kidGame.active = false;
+    this.kidPaused = false;
+    this.replayActive = false;
+    this.historicalGame = game;
+    this.historicalAuto = autoPlay;
+    this.setHourOfDay(game.timeOfDayHour);
+    this.rigs?.setAwayIdentity(game.awayJerseyWord, game.awayPrimaryHex, game.awayAccentHex);
+    const estAttendance = game.attendance.includes('14,667') ? 0.96 : game.attendance.includes('10,') ? 0.84 : 0.74;
+    this.setAttendanceFill(estAttendance);
+    this.playHistoricalIndex(startIndex);
+  }
+
+  public stopHistoricalGame() {
+    if (!this.historicalGame) return;
+    this.historicalGame = null;
+    this.pendingHistoricalPlay = null;
+    this.historicalStage = 'idle';
+    this.historicalCooldown = 0;
+    this.rigs?.setAwayIdentity('COMETS', 0x1d3a8a, 0xf4f4ef);
+    this.rigs?.setBattingTeam('home');
+    this.rigs?.setBatterHand('R');
+    this.playPhase = 'idle';
+    this.phaseTime = 0;
+    this.emitHistoricalState();
+  }
+
+  public setHistoricalAutoPlay(auto: boolean) {
+    this.historicalAuto = auto;
+    this.emitHistoricalState();
+  }
+
+  public nextHistoricalPlay() {
+    if (!this.historicalGame) return;
+    if (this.historicalIndex + 1 < this.historicalGame.plays.length) {
+      this.playHistoricalIndex(this.historicalIndex + 1);
+    }
+  }
+
+  public prevHistoricalPlay() {
+    if (!this.historicalGame) return;
+    if (this.historicalIndex > 0) {
+      this.playHistoricalIndex(this.historicalIndex - 1);
+    }
+  }
+
+  public playHistoricalIndex(index: number) {
+    if (!this.historicalGame || this.historicalGame.plays.length === 0) return;
+    const clamped = Math.max(0, Math.min(this.historicalGame.plays.length - 1, index));
+    this.historicalIndex = clamped;
+    const play = this.historicalGame.plays[clamped];
+    this.pendingHistoricalPlay = play;
+    this.historicalStage = 'playing';
+    this.historicalCooldown = 0;
+
+    // Populate authentic players & jersey uniforms on the 3D diamond
+    const battingHome = !play.isTop;
+    this.rigs?.setBattingTeam(battingHome ? 'home' : 'away');
+    this.rigs?.setBatterHand(play.batterHand);
+    this.rigs?.setNameplate('batter', play.batterName, play.batterNumber);
+    this.rigs?.setNameplate('pitcher', play.pitcherName, play.pitcherNumber);
+
+    const fieldingLineup = play.isTop ? this.historicalGame.indiansLineup : this.historicalGame.opponentLineup;
+    const posMap: Record<string, string> = {
+      C: 'catcher',
+      '1B': 'firstBase',
+      '2B': 'secondBase',
+      SS: 'shortstop',
+      '3B': 'thirdBase',
+      LF: 'leftField',
+      CF: 'centerField',
+      RF: 'rightField',
+    };
+    fieldingLineup.forEach((slot) => {
+      const role = posMap[slot.pos];
+      if (role) this.rigs?.setNameplate(role, slot.name, slot.number);
+    });
+
+    const runnerSlot = play.isTop ? this.historicalGame.opponentLineup[0] : this.historicalGame.indiansLineup[0];
+    this.rigs?.setNameplate('runner1', play.runnerName ?? runnerSlot.name, play.runnerNumber ?? runnerSlot.number);
+
+    // Sync scoreboard & base runner starting positions
+    this.gameState = {
+      ...this.gameState,
+      inning: play.inning,
+      isTop: play.isTop,
+      awayScore: play.scoreAwayBefore,
+      homeScore: play.scoreHomeBefore,
+      outs: play.outsBefore,
+      balls: 0,
+      strikes: 0,
+      bases: [...play.basesBefore],
+      lastCall: `${play.batterName} (#${play.batterNumber}) vs. ${play.pitcherName} (#${play.pitcherNumber})`,
+      crowdMood: play.inning >= 8 ? 'Electric' : 'Energized',
+    };
+
+    const { runner1 } = this.actors.players;
+    if (play.basesBefore[2]) {
+      runner1.group.position.set(-63.64, 0, -63.64);
+    } else if (play.basesBefore[1]) {
+      runner1.group.position.set(0, 0, -127.28);
+    } else {
+      runner1.group.position.set(63.64, 0, -63.64);
+    }
+
+    this.playPhase = 'windup';
+    this.phaseTime = 0;
+    this.runnerT = 0;
+    this.updateScoreboardTexture();
+    this.callbacks.onGameUpdate({ ...this.gameState });
+    this.emitHistoricalState();
   }
 
   /** Career levels pin the time and weather so the story scene holds while you play. */
@@ -2716,6 +2893,19 @@ export class VictoryFieldEngine {
 
     // Reset players gently back to home position
     if (this.playPhase === 'idle') {
+      if (this.historicalGame && this.historicalStage === 'cooldown') {
+        this.historicalCooldown -= spd;
+        if (this.historicalCooldown <= 0) {
+          if (this.historicalAuto && this.historicalIndex + 1 < this.historicalGame.plays.length) {
+            this.playHistoricalIndex(this.historicalIndex + 1);
+            return;
+          } else {
+            this.historicalStage = 'idle';
+            this.emitHistoricalState();
+          }
+        }
+      }
+
       Object.values(this.actors.players).forEach((p) => {
         p.group.position.x = THREE.MathUtils.damp(p.group.position.x, p.homePos.x, 3, spd);
         p.group.position.z = THREE.MathUtils.damp(p.group.position.z, p.homePos.z, 3, spd);
@@ -2727,7 +2917,7 @@ export class VictoryFieldEngine {
         batter.batPivot.rotation.y = THREE.MathUtils.damp(batter.batPivot.rotation.y, 0, 6, spd);
       }
       this.actors.baseball.position.set(0.8, 5.4, -59);
-      if (this.phaseTime > 1.35 || this.forceNextHit) {
+      if (!this.historicalGame && (this.phaseTime > 1.35 || this.forceNextHit)) {
         this.playPhase = 'windup';
         this.phaseTime = 0;
       }
@@ -2742,9 +2932,23 @@ export class VictoryFieldEngine {
         this.phaseTime = 0;
         this.gameState.pitchCount += 1;
 
-        if (this.forceNextHit) {
+        const hp = this.pendingHistoricalPlay;
+        if (hp) {
+          this.currentOutcome =
+            hp.outcome === 'BB'
+              ? 'ball'
+              : hp.outcome === 'K'
+                ? 'strike'
+                : hp.outcome === 'HR'
+                  ? 'homerun'
+                  : hp.outcome === '2B' || hp.outcome === '3B'
+                    ? 'double'
+                    : 'single';
+          this.physics.launchPitch(hp.outcome !== 'BB');
+        } else if (this.forceNextHit) {
           this.currentOutcome = this.forceNextHit;
           this.forceNextHit = null;
+          this.physics.launchPitch(true);
         } else {
           const r = Math.random();
           if (r < 0.24) this.currentOutcome = 'ball';
@@ -2753,8 +2957,8 @@ export class VictoryFieldEngine {
           else if (r < 0.85) this.currentOutcome = 'single';
           else if (r < 0.94) this.currentOutcome = 'double';
           else this.currentOutcome = 'homerun';
+          this.physics.launchPitch(this.currentOutcome !== 'ball');
         }
-        this.physics.launchPitch(this.currentOutcome !== 'ball');
       }
     } else if (this.playPhase === 'pitch') {
       pitcher.rightArm.rotation.x = THREE.MathUtils.damp(pitcher.rightArm.rotation.x, 0.85, 8, spd);
@@ -2770,7 +2974,68 @@ export class VictoryFieldEngine {
       }
 
       if (!this.physics.active || this.physics.pos.z >= 1.2) {
-        if (this.currentOutcome === 'ball') {
+        const hp = this.pendingHistoricalPlay;
+        if (hp) {
+          if (hp.outcome === 'K') {
+            this.audio.playMittPop();
+            this.audio.playUmpireCall('out');
+            catcher.leftArm.rotation.x = -0.8;
+            this.gameState.strikes = 0;
+            this.gameState.balls = 0;
+            this.gameState.outs = hp.outsAfter;
+            this.gameState.bases = [...hp.basesAfter];
+            this.gameState.lastCall = `${hp.pitchMph.toFixed(1)} mph ${hp.pitchType} — STRIKEOUT (${hp.pitcherName})`;
+            this.cheerTimer = 2.6;
+            this.audio.playCheer(0.65);
+            this.callbacks.onCommentary?.(hp.call, 'pbp', true);
+            this.playPhase = 'return';
+          } else if (hp.outcome === 'BB') {
+            this.audio.playMittPop();
+            this.gameState.balls = 0;
+            this.gameState.strikes = 0;
+            this.gameState.homeScore = hp.scoreHomeAfter;
+            this.gameState.awayScore = hp.scoreAwayAfter;
+            this.gameState.bases = [...hp.basesAfter];
+            this.gameState.lastCall = hp.call;
+            this.cheerTimer = 2.4;
+            this.audio.playCheer(0.55);
+            this.callbacks.onCommentary?.(hp.call, 'pbp', true);
+            this.playPhase = 'return';
+          } else {
+            const isHrOrWo = hp.outcome === 'HR' || hp.outcome === 'WALKOFF';
+            this.audio.playBatCrack(isHrOrWo ? 1.0 : hp.outcome === '2B' || hp.outcome === '3B' ? 0.85 : 0.72);
+            const exitMph = hp.exitMph ?? 100;
+            const launchDeg = hp.launchDeg ?? 18;
+            const sprayDeg = hp.sprayDeg ?? 0;
+            this.physics.launchCustom(exitMph, launchDeg, sprayDeg, hp.outcome === 'HR' ? 2150 : 1200, sprayDeg * 12);
+            const tel = this.physics.getTelemetry();
+            this.activeRecord = [this.physics.pos.clone()];
+            this.gameState.exitVeloMph = exitMph;
+            this.gameState.launchDeg = launchDeg;
+            this.gameState.distanceFt = 0;
+            this.gameState.homeScore = hp.scoreHomeAfter;
+            this.gameState.awayScore = hp.scoreAwayAfter;
+            this.gameState.outs = hp.outsAfter;
+            this.gameState.bases = [...hp.basesAfter];
+            this.gameState.balls = 0;
+            this.gameState.strikes = 0;
+            this.gameState.lastCall = hp.call;
+            this.lastReplayLabel = `${hp.outcome} · ${hp.batterName} · ${tel.lastExitVeloMph.toFixed(0)} mph`;
+            if (isHrOrWo) {
+              this.gameState.crowdMood = 'ROARING!';
+              this.cheerTimer = 5.4;
+              this.rowdieCelebrateTimer = 5.4;
+              this.spawnConfetti(new THREE.Vector3(0, 2, -20));
+              this.audio.playCheer(1.0);
+            } else {
+              this.cheerTimer = hp.outcome === 'OUT' ? 1.2 : 3.2;
+              if (hp.outcome !== 'OUT') this.audio.playCheer(0.75);
+            }
+            this.callbacks.onCommentary?.(hp.call, 'pbp', true);
+            this.playPhase = 'batted';
+            this.runnerT = 0;
+          }
+        } else if (this.currentOutcome === 'ball') {
           this.audio.playMittPop();
           this.gameState.balls += 1;
           this.gameState.lastCall = 'Ball outside — slider breaks off the plate';
@@ -2916,6 +3181,12 @@ export class VictoryFieldEngine {
       if (this.phaseTime > 1.25) {
         this.playPhase = 'idle';
         this.phaseTime = 0;
+        if (this.historicalGame && this.pendingHistoricalPlay) {
+          this.pendingHistoricalPlay = null;
+          this.historicalStage = 'cooldown';
+          this.historicalCooldown = 2.4;
+          this.emitHistoricalState();
+        }
       }
     }
 
@@ -3049,14 +3320,15 @@ export class VictoryFieldEngine {
       if (cg.position.x > 1650) cg.position.x = -1650;
     });
 
-    // Ambient air traffic: blimp loop + helicopter pass.
+    // Ambient air traffic: blimp tangent heading + nose-first helicopter flight.
     if (this.airTraffic) {
       const t = this.elapsed;
       const blimp = this.airTraffic.blimp;
       blimp.position.x = -900 + ((t * 12) % 2200);
       blimp.position.z = -260 + Math.sin(t * 0.08) * 70;
       blimp.position.y = 320 + Math.sin(t * 0.18) * 8;
-      blimp.rotation.y = 0;
+      const blimpVz = 5.6 * Math.cos(t * 0.08);
+      blimp.rotation.y = Math.atan2(-blimpVz, 12);
 
       const heli = this.airTraffic.heli;
       const heliPhase = (t * 0.06) % (Math.PI * 2);
@@ -3064,25 +3336,30 @@ export class VictoryFieldEngine {
       heli.position.x = Math.cos(heliPhase) * heliR;
       heli.position.z = Math.sin(heliPhase) * heliR * 0.55 - 120;
       heli.position.y = 210 + Math.sin(t * 0.9) * 6;
-      heli.rotation.y = -heliPhase + Math.PI / 2;
+      // Forward tangent vector along orbit for +Z-nose helicopter
+      const heliVx = -Math.sin(heliPhase) * heliR;
+      const heliVz = Math.cos(heliPhase) * heliR * 0.55;
+      heli.rotation.y = Math.atan2(heliVx, heliVz);
+      heli.rotation.x = 0.08;
+      heli.rotation.z = -0.14;
       this.airTraffic.heliRotor.rotation.y += dt * 18;
       this.airTraffic.heliBlade2.rotation.x += dt * 22;
       const heliVisible = Math.sin(t * 0.04) > -0.35; // comes/goes periodically
       heli.visible = heliVisible;
     }
 
-    // Ambient pedestrians strolling around the ballpark plaza.
+    // Ambient pedestrians strolling around the ballpark plazas & concourse sidewalks (grounded at TRUE_SCALE_PLAZA_Y).
     for (const w of this.ambientWalkers) {
       w.t += w.speed * dt * w.dir;
       if (w.t > 1) { w.t = 1; w.dir = -1; }
       if (w.t < 0) { w.t = 0; w.dir = 1; }
       const x = w.ax + (w.bx - w.ax) * w.t;
       const z = w.az + (w.bz - w.az) * w.t;
-      w.group.position.set(x, 0, z);
+      const stride = Math.abs(Math.sin(this.elapsed * 6.5 + x * 0.1)) * 0.08;
+      w.group.position.set(x, TRUE_SCALE_PLAZA_Y + stride, z);
       const dx = (w.bx - w.ax) * w.dir;
       const dz = (w.bz - w.az) * w.dir;
       if (Math.abs(dx) + Math.abs(dz) > 0.001) w.group.rotation.y = Math.atan2(dx, dz);
-      w.group.position.y = Math.sin(this.elapsed * 6 + x * 0.1) * 0.03;
     }
 
     // Animate Rain streaks

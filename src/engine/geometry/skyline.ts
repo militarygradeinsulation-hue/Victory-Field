@@ -23,6 +23,7 @@ import {
   type StreetCar,
   type TrafficSignalRig,
 } from '../trafficSim';
+import { TRUE_SCALE_PLATES } from '../../data/trueScalePark';
 
 export interface SkylineBuildResult {
   group: THREE.Group;
@@ -55,7 +56,7 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   const parkLotTex = createParkingLotTexture();
   const parkLotMat = new THREE.MeshStandardMaterial({ map: parkLotTex, roughness: 0.92 });
   const lotConfigs: [number, number, number, number][] = [
-    [-230, 178, 152, 118], // SW surface lot
+    [-260, 232, 148, 114], // SW surface lot shifted cleanly clear of CAD plates
     [305, 255, 134, 114],  // SE accessible/VIP lot (outside TRUE_SCALE_PLATES)
   ];
   const parkedCoords: [number, number][] = [];
@@ -93,7 +94,7 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   // --- LIVE PARKING LOT CARS (arrive, park, leave) ---
   const parkingCars: ParkingLotCar[] = [];
   const lotDims = (baseX: number, baseZ: number) => {
-    if (baseX < 0) return { w: 152, d: 118, baseX, baseZ }; // SW lot
+    if (baseX < 0) return { w: 148, d: 114, baseX, baseZ }; // SW lot
     return { w: 134, d: 114, baseX, baseZ }; // SE lot
   };
   const makeSpots = (baseX: number, baseZ: number) => {
@@ -138,7 +139,7 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
       if (roll === 0) {
         state = 'parked';
         pc.position.set(spot.x, 0.14, spot.z);
-        pc.rotation.y = spot.face;
+        pc.rotation.y = spot.face - Math.PI / 2;
         timer = 10 + k * 9 + lotIdx * 5;
       } else if (roll === 1) {
         state = 'entering';
@@ -146,7 +147,7 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
         wpIndex = 1;
         pc.position.set(waypoints[0].x, 0.14, waypoints[0].z);
         heading = Math.atan2(waypoints[1].x - waypoints[0].x, waypoints[1].z - waypoints[0].z);
-        pc.rotation.y = heading;
+        pc.rotation.y = heading - Math.PI / 2;
         timer = 0;
       } else {
         state = 'cooldown';
@@ -467,11 +468,28 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
       const cg = buildRealisticCar(style, idx, headlightMat, taillightIdleMat);
       const jitter = ((idx * 31) % 45) - 22;
       const pos = spec.min + (k + 0.5) * spacing + jitter;
+      const gridRad = THREE.MathUtils.degToRad(55);
+      const cosG = Math.cos(gridRad);
+      const sinG = Math.sin(gridRad);
+      const gx = spec.axis === 'x' ? pos : spec.fixedCoord;
+      const gz = spec.axis === 'x' ? spec.fixedCoord : pos;
+      const wx = gx * cosG + gz * sinG;
+      const wz = -gx * sinG + gz * cosG;
+      const onCadPlate = TRUE_SCALE_PLATES.some((poly) => {
+        let inside = false;
+        for (let pi = 0, pj = poly.length - 1; pi < poly.length; pj = pi++) {
+          const [xi, zi] = poly[pi];
+          const [xj, zj] = poly[pj];
+          if (zi > wz !== zj > wz && wx < ((xj - xi) * (wz - zi)) / (zj - zi) + xi) inside = !inside;
+        }
+        return inside;
+      });
+      const initY = onCadPlate ? 1.56 : 0.12;
       if (spec.axis === 'x') {
-        cg.position.set(pos, 0.12, spec.fixedCoord);
+        cg.position.set(pos, initY, spec.fixedCoord);
         cg.rotation.y = spec.dir > 0 ? 0 : Math.PI;
       } else {
-        cg.position.set(spec.fixedCoord, 0.12, pos);
+        cg.position.set(spec.fixedCoord, initY, pos);
         cg.rotation.y = spec.dir > 0 ? -Math.PI / 2 : Math.PI / 2;
       }
       cityGrid.add(cg);
@@ -575,10 +593,62 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
     const wall = new THREE.Mesh(new THREE.BoxGeometry(3.2, 4.5, 1180), limeMat);
     wall.position.set(125 + ox, 1.4, -1620);
     cityGrid.add(wall);
+    const walkway = new THREE.Mesh(new THREE.BoxGeometry(11, 0.5, 1180), sidewalkMat);
+    walkway.position.set(125 + ox + (ox > 0 ? 6 : -6), 0.15, -1620);
+    cityGrid.add(walkway);
   });
+  for (let cz = -2100; cz <= -1100; cz += 95) {
+    [-26, 26].forEach((ox) => {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.5, 9.5, 6), steelGreenMat);
+      post.position.set(125 + ox, 4.8, cz);
+      cityGrid.add(post);
+      const globe = new THREE.Mesh(new THREE.SphereGeometry(0.95, 7, 7), lampBulbMat);
+      globe.position.set(125 + ox, 10.1, cz);
+      cityGrid.add(globe);
+    });
+  }
   const canalBridge = new THREE.Mesh(new THREE.BoxGeometry(52, 2.2, 16), steelGreenMat);
   canalBridge.position.set(125, 5.2, -1210);
   cityGrid.add(canalBridge);
+
+  // Everwise / TCU Amphitheater at White River State Park (tensioned stage canopy & lawn terrace)
+  const ampGroup = new THREE.Group();
+  ampGroup.position.set(-340, 0, -680);
+  ampGroup.rotation.y = 0.25;
+  const ampStage = new THREE.Mesh(new THREE.BoxGeometry(92, 6, 46), limeMat);
+  ampStage.position.y = 3;
+  ampGroup.add(ampStage);
+  const ampCanopy = new THREE.Mesh(
+    new THREE.ConeGeometry(62, 24, 4, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.45, side: THREE.DoubleSide }),
+  );
+  ampCanopy.scale.set(1.25, 0.65, 0.78);
+  ampCanopy.rotation.y = Math.PI / 4;
+  ampCanopy.position.set(0, 26, -2);
+  ampGroup.add(ampCanopy);
+  [-38, 38].forEach((mx) => {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.3, 38, 8), trimSilverMat);
+    mast.position.set(mx, 19, -8);
+    ampGroup.add(mast);
+  });
+  cityGrid.add(ampGroup);
+
+  // Indianapolis Zoo Dome & Plains Pavilion across the White River Bridge
+  const zooGroup = new THREE.Group();
+  zooGroup.position.set(-1060, 0, -420);
+  const zooPad = new THREE.Mesh(new THREE.CylinderGeometry(140, 146, 2.4, 24), sidewalkMat);
+  zooPad.position.y = 1.2;
+  zooGroup.add(zooPad);
+  const zooPavilion = new THREE.Mesh(
+    new THREE.SphereGeometry(56, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.48),
+    jwBlueMat,
+  );
+  zooPavilion.position.set(0, 2.4, 0);
+  zooGroup.add(zooPavilion);
+  const zooDrum = new THREE.Mesh(new THREE.CylinderGeometry(58, 60, 14, 18), limeMat);
+  zooDrum.position.y = 7;
+  zooGroup.add(zooDrum);
+  cityGrid.add(zooGroup);
 
   // 1. EITELJORG MUSEUM (500 W. Washington St — EAST side of Central Canal, closest to West St & JW Marriott!)
   const eitGroup = new THREE.Group();
@@ -809,6 +879,14 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   const loRidge = new THREE.Mesh(new THREE.BoxGeometry(434, 9, 20), trimSilverMat);
   loRidge.position.y = 172;
   loGroup.add(loRidge);
+  [-150, -75, 0, 75, 150].forEach((rx) => {
+    const truss = new THREE.Mesh(new THREE.BoxGeometry(8, 11, 336), trimSilverMat);
+    truss.position.set(rx, 164, 0);
+    loGroup.add(truss);
+  });
+  const loNorthPortal = new THREE.Mesh(new THREE.BoxGeometry(118, 22, 14), limeMat);
+  loNorthPortal.position.set(0, 11, -172);
+  loGroup.add(loNorthPortal);
   cityGrid.add(loGroup);
 
   // 10. AES INDIANA / PERRY K GENERATING STATION (370 S. Kentucky Ave — Directly behind 1B/RF line!)
@@ -877,6 +955,9 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   // 12. INDIANA STATE CAPITOL (200 W. Washington St — North of Washington, EAST of West St!)
   const capGroup = new THREE.Group();
   capGroup.position.set(1200, 0, -1220);
+  const capPlinth = new THREE.Mesh(new THREE.BoxGeometry(236, 5, 196), sidewalkMat);
+  capPlinth.position.y = 2.5;
+  capGroup.add(capPlinth);
   const capBody = new THREE.Mesh(new THREE.BoxGeometry(210, 76, 116), limeMat);
   capBody.position.y = 38;
   capGroup.add(capBody);
@@ -890,12 +971,31 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
       capGroup.add(col);
     });
   }
+  // North/South Corinthian porticos + triangular classical pediments
+  [-89, 89].forEach((pz) => {
+    const portBase = new THREE.Mesh(new THREE.BoxGeometry(84, 58, 16), limeMat);
+    portBase.position.set(0, 29, pz * 0.94);
+    capGroup.add(portBase);
+    for (let px = -30; px <= 30; px += 12) {
+      const pCol = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.7, 54, 8), limeMat);
+      pCol.position.set(px, 32, pz);
+      capGroup.add(pCol);
+    }
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(24, 24, 88, 3), limeMat);
+    ped.rotation.z = Math.PI / 2;
+    ped.scale.set(0.45, 1, 1.85);
+    ped.position.set(0, 68, pz * 0.97);
+    capGroup.add(ped);
+  });
   const capCornice = new THREE.Mesh(new THREE.BoxGeometry(218, 6, 124), limeMat);
   capCornice.position.y = 78;
   capGroup.add(capCornice);
   const capDrum = new THREE.Mesh(new THREE.CylinderGeometry(36, 39, 48, 16), limeMat);
   capDrum.position.y = 100;
   capGroup.add(capDrum);
+  const capBalcony = new THREE.Mesh(new THREE.CylinderGeometry(41, 41, 4, 16), trimSilverMat);
+  capBalcony.position.y = 123;
+  capGroup.add(capBalcony);
   const capDome = new THREE.Mesh(new THREE.SphereGeometry(35, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), copperMat);
   capDome.position.y = 124;
   capGroup.add(capDome);
@@ -903,10 +1003,10 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   capLantern.position.y = 162;
   capGroup.add(capLantern);
   const capFinial = new THREE.Mesh(
-    new THREE.ConeGeometry(4.5, 16, 8),
-    new THREE.MeshStandardMaterial({ color: 0xd4a34b, roughness: 0.42, metalness: 0.4 }),
+    new THREE.ConeGeometry(4.5, 18, 8),
+    new THREE.MeshStandardMaterial({ color: 0xd4a34b, roughness: 0.4, metalness: 0.45 }),
   );
-  capFinial.position.y = 181;
+  capFinial.position.y = 182;
   capGroup.add(capFinial);
   cityGrid.add(capGroup);
 
@@ -1032,23 +1132,64 @@ export function buildIndianapolisSkyline(maxAnisotropy = 4): SkylineBuildResult 
   // 17. SOLDIERS & SAILORS MONUMENT (Monument Circle — 0 Meridian & Market St!)
   const monGroup = new THREE.Group();
   monGroup.position.set(1960, 0, -1040);
-  const circlePlaza = new THREE.Mesh(new THREE.CylinderGeometry(78, 80, 0.4, 24), sidewalkMat);
-  circlePlaza.position.y = 0.2;
+  const circlePlaza = new THREE.Mesh(new THREE.CylinderGeometry(96, 98, 0.5, 28), sidewalkMat);
+  circlePlaza.position.y = 0.25;
   monGroup.add(circlePlaza);
-  const monBase = new THREE.Mesh(new THREE.BoxGeometry(48, 30, 48), limeMat);
-  monBase.position.y = 15;
+  const circleBrick = new THREE.Mesh(new THREE.CylinderGeometry(84, 84, 0.7, 28), brickDarkMat);
+  circleBrick.position.y = 0.4;
+  monGroup.add(circleBrick);
+  const fountainBasin = new THREE.Mesh(new THREE.CylinderGeometry(58, 60, 3.6, 24), limeMat);
+  fountainBasin.position.y = 2.0;
+  monGroup.add(fountainBasin);
+  const fountainWater = new THREE.Mesh(new THREE.CylinderGeometry(54, 54, 0.4, 24), canalMat);
+  fountainWater.position.y = 3.7;
+  monGroup.add(fountainWater);
+  const monBase = new THREE.Mesh(new THREE.BoxGeometry(50, 32, 50), limeMat);
+  monBase.position.y = 16;
   monGroup.add(monBase);
   const monShaft = new THREE.Mesh(new THREE.CylinderGeometry(9, 18, 240, 4), limeMat);
   monShaft.position.y = 148;
   monShaft.rotation.y = Math.PI / 4;
   monGroup.add(monShaft);
-  const monBalcony = new THREE.Mesh(new THREE.BoxGeometry(22, 6, 22), copperMat);
+  const monBalcony = new THREE.Mesh(new THREE.BoxGeometry(24, 6, 24), copperMat);
   monBalcony.position.y = 244;
   monGroup.add(monBalcony);
   const monStatue = new THREE.Mesh(new THREE.ConeGeometry(8, 28, 8), copperMat);
   monStatue.position.y = 280;
   monGroup.add(monStatue);
+  // Historic Monument Circle quadrant facades (Columbia Club / Circle Theatre / Circle Centre style)
+  [
+    [-118, -118, 128, brickDarkMat],
+    [118, -118, 142, terraMat],
+    [-118, 118, 114, limeMat],
+    [118, 118, 136, oneAmericaMat],
+  ].forEach(([qx, qz, qh, qmat]) => {
+    const q = new THREE.Mesh(new THREE.BoxGeometry(74, qh as number, 74), qmat as THREE.Material);
+    q.position.set(qx as number, (qh as number) / 2, qz as number);
+    monGroup.add(q);
+    const qTrim = new THREE.Mesh(new THREE.BoxGeometry(78, 5, 78), limeMat);
+    qTrim.position.set(qx as number, (qh as number) + 2, qz as number);
+    monGroup.add(qTrim);
+  });
   cityGrid.add(monGroup);
+
+  // 18. INDIANAPOLIS CITY-COUNTY BUILDING (200 E. Washington St — Iconic 28-story civic slab east of Circle!)
+  const ccbGroup = new THREE.Group();
+  ccbGroup.position.set(2480, 0, -760);
+  const ccbBase = new THREE.Mesh(new THREE.BoxGeometry(210, 48, 126), limeMat);
+  ccbBase.position.y = 24;
+  ccbGroup.add(ccbBase);
+  const ccbSlab = new THREE.Mesh(new THREE.BoxGeometry(118, 354, 84), oneAmericaMat);
+  ccbSlab.position.y = 225;
+  ccbGroup.add(ccbSlab);
+  const ccbGlass = new THREE.Mesh(new THREE.BoxGeometry(122, 336, 54), darkGlassMat);
+  ccbGlass.position.y = 225;
+  ccbGroup.add(ccbGlass);
+  const ccbCrown = new THREE.Mesh(new THREE.BoxGeometry(92, 26, 62), slateDarkMat);
+  ccbCrown.position.y = 414;
+  ccbGroup.add(ccbCrown);
+  addLocalBeacon(ccbGroup, 0, 430, 0);
+  cityGrid.add(ccbGroup);
 
   // Surrounding downtown mid-rise urban infill blocks (aligned to true city blocks east of West St & north of Washington!)
   const infillCoords: [number, number, number, number, number, THREE.MeshStandardMaterial][] = [

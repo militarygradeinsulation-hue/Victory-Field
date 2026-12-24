@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { TRUE_SCALE_PLATES } from '../data/trueScalePark';
 import type { VehicleStyle } from './geometry/vehicles';
 
@@ -184,7 +184,7 @@ type LotSpot = { x: number; z: number; face: number; aisleX: number };
 
 function lotDims(baseX: number, baseZ: number) {
   // Known lot configs from skyline.ts
-  if (baseX < 0) return { w: 152, d: 118, baseX, baseZ }; // SW lot
+  if (baseX < 0) return { w: 148, d: 114, baseX, baseZ }; // SW lot shifted cleanly clear of CAD plates
   return { w: 134, d: 114, baseX, baseZ }; // SE lot
 }
 
@@ -352,22 +352,31 @@ export class CityTrafficSimulator {
           }
         }
 
-        // Construction work-zone slow-down on W. Maryland St near West St
+        // Construction work-zone slow-down & lane bypass on W. Maryland St near West St (x = 340..520)
         let cruise = car.desiredSpeed * speedScale;
         let inWorkZone = false;
+        let targetLaneCoord = car.fixedCoord;
         if (
           constructionActive &&
           car.axis === 'x' &&
-          Math.abs(car.fixedCoord - INTERSECTION_COORDS.Z_MARYLAND_ST) < 28 &&
-          car.pos > 280 &&
-          car.pos < 560
+          car.laneId === 'mary_wb' &&
+          car.pos > 230 &&
+          car.pos < 610
         ) {
-          cruise = Math.min(cruise, 11);
           inWorkZone = true;
+          cruise = Math.min(cruise, 12.5);
+          // Smoothly taper into the center bypass lane around the work cones (Z_MARYLAND_ST - 2)
+          const mergeFactor =
+            car.pos > 520
+              ? THREE.MathUtils.clamp((610 - car.pos) / 90, 0, 1)
+              : car.pos < 320
+                ? THREE.MathUtils.clamp((car.pos - 230) / 90, 0, 1)
+                : 1;
+          targetLaneCoord = THREE.MathUtils.lerp(car.fixedCoord, INTERSECTION_COORDS.Z_MARYLAND_ST - 2, mergeFactor);
         }
 
         // Car-following + signal IDM-style target speed
-        const stopBuffer = 8.0;
+        const stopBuffer = 8.5;
         const slowWindow = 58.0;
 
         let targetSpeed = cruise;
@@ -399,7 +408,7 @@ export class CityTrafficSimulator {
         car.pos += dir * car.speed * stepDt;
 
         // Hard non-overlap enforcement with leading car
-        const minSafeCenter = car.halfLen + lead.halfLen + 6.5;
+        const minSafeCenter = car.halfLen + lead.halfLen + 7.5;
         let postDist = dir > 0 ? lead.pos - car.pos : car.pos - lead.pos;
         if (postDist <= 0 && n > 1 && Math.abs(lead.pos - car.pos) > span * 0.5) {
           postDist += span;
@@ -409,22 +418,41 @@ export class CityTrafficSimulator {
           car.speed = Math.min(car.speed, lead.speed);
         }
 
-        if (car.pos > car.max) car.pos = car.min + (car.pos - car.max);
-        if (car.pos < car.min) car.pos = car.max - (car.min - car.pos);
+        if (car.pos > car.max) {
+          const wrapped = car.min + (car.pos - car.max);
+          const tail = lane[0];
+          const minGap = car.halfLen + tail.halfLen + 10;
+          car.pos = n > 1 && tail !== car ? Math.min(wrapped, tail.pos - minGap) : wrapped;
+        }
+        if (car.pos < car.min) {
+          const wrapped = car.max - (car.min - car.pos);
+          const tail = lane[0];
+          const minGap = car.halfLen + tail.halfLen + 10;
+          car.pos = n > 1 && tail !== car ? Math.max(wrapped, tail.pos + minGap) : wrapped;
+        }
 
-        // Apply mesh position and match CAD asphalt height inside TRUE_SCALE_PLATES
+        // Apply mesh position & steer gently around construction bypass
         if (car.axis === 'x') {
+          const prevZ = car.mesh.position.z;
+          const nextZ = THREE.MathUtils.damp(prevZ, targetLaneCoord, 5.5, stepDt);
+          const dz = nextZ - prevZ;
+          const dx = Math.max(0.25, car.speed * stepDt) * dir;
           car.mesh.position.x = car.pos;
-          car.mesh.position.z = car.fixedCoord;
+          car.mesh.position.z = nextZ;
+          const baseYaw = dir > 0 ? 0 : Math.PI;
+          const steerYaw = Math.atan2(-dz, dx);
+          car.mesh.rotation.y = Math.abs(dz) > 0.002 ? steerYaw : baseYaw;
         } else {
           car.mesh.position.x = car.fixedCoord;
           car.mesh.position.z = car.pos;
+          car.mesh.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;
         }
 
-        // Transform cityGrid coords -> world coords to keep vehicles flush atop CAD street plates
+        // Transform cityGrid coords -> world coords to keep vehicles flush atop CAD street plates smoothly
         const wx = car.mesh.position.x * COS_GRID + car.mesh.position.z * SIN_GRID;
         const wz = -car.mesh.position.x * SIN_GRID + car.mesh.position.z * COS_GRID;
-        car.mesh.position.y = insideTrueScalePlate(wx, wz) ? 1.56 : 0.12;
+        const targetY = insideTrueScalePlate(wx, wz) ? 1.56 : 0.12;
+        car.mesh.position.y = THREE.MathUtils.damp(car.mesh.position.y, targetY, 9.5, stepDt);
 
         // Per-car brake lights & dusk/night headlight beams
         car.braking = inWorkZone || car.speed < 2.2 || car.speed - prevSpeed < -0.18;
@@ -497,6 +525,7 @@ export class CityTrafficSimulator {
               pc.waypoints[1].x - pc.waypoints[0].x,
               pc.waypoints[1].z - pc.waypoints[0].z,
             );
+            pc.mesh.rotation.y = pc.heading - Math.PI / 2;
           }
         } else {
           // entering / maneuvering / leaving -> follow waypoints
@@ -512,7 +541,7 @@ export class CityTrafficSimulator {
               const spot = spots[pc.spotIndex % spots.length];
               pc.mesh.position.set(spot.x, 0.14, spot.z);
               pc.heading = spot.face;
-              pc.mesh.rotation.y = pc.heading;
+              pc.mesh.rotation.y = pc.heading - Math.PI / 2;
               pc.timer = pc.dwellMin + Math.random() * (pc.dwellMax - pc.dwellMin);
               pc.braking = true;
               pc.speed = 0;
@@ -533,7 +562,7 @@ export class CityTrafficSimulator {
             pc.mesh.position.z = wp.z;
           } else {
             const desiredHeading = Math.atan2(dx, dz);
-            pc.heading = lerpAngle(pc.heading, desiredHeading, Math.min(1, stepDt * 3.2));
+            pc.heading = lerpAngle(pc.heading, desiredHeading, Math.min(1, stepDt * 3.8));
             // slow down when turning sharply or approaching waypoint
             const turnSlow = 1 - Math.min(0.55, Math.abs(desiredHeading - pc.heading) * 0.25);
             const approachSlow = Math.min(1, dist / 10);
@@ -542,7 +571,7 @@ export class CityTrafficSimulator {
             const step = Math.min(dist, pc.speed * stepDt);
             pc.mesh.position.x += Math.sin(pc.heading) * step;
             pc.mesh.position.z += Math.cos(pc.heading) * step;
-            pc.mesh.rotation.y = pc.heading;
+            pc.mesh.rotation.y = pc.heading - Math.PI / 2;
           }
 
           pc.braking = pc.speed < 0.25 || pc.speed - prev < -0.02;

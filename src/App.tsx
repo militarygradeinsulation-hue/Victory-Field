@@ -1,11 +1,14 @@
-﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatedIntroSplash } from './components/AnimatedIntroSplash';
 import { BottomDock } from './components/BottomDock';
 import { BroadcastTicker } from './components/BroadcastTicker';
 import { FranchiseStudioModal, type StudioTab } from './components/FranchiseStudioModal';
+import type { HistoricalPlaybackSnapshot } from './components/HistoricalGamesPanel';
 import { KidsGameHud } from './components/KidsGameHud';
 import { CareerHub, type CareerResult } from './components/CareerHub';
 import { CAREER, PERK_MAX, loadCareer, saveCareer, xpLevel, type CareerLevel, type CareerSave, type PerkId } from './data/careerData';
+import type { HistoricalGame } from './data/historicalGames';
+import { INDIANAPOLIS_LANDMARKS } from './data/landmarks';
 import { LiveBusinessHud } from './components/LiveBusinessHud';
 import { LiveOpsBanner } from './components/LiveOpsBanner';
 import { NeighborhoodMapPanel } from './components/NeighborhoodMapPanel';
@@ -216,6 +219,13 @@ export default function App() {
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState<boolean>(false);
   const [replayState, setReplayState] = useState<{ active: boolean; label?: string }>({ active: false });
   const [replayUsed, setReplayUsed] = useState<boolean>(false);
+  const [historicalPlayback, setHistoricalPlayback] = useState<HistoricalPlaybackSnapshot>({
+    active: false,
+    game: null,
+    playIndex: 0,
+    autoPlay: true,
+    phase: 'idle',
+  });
   const [trafficOffset, setTrafficOffset] = useState<number>(0);
   const [sessionConcessionEarned, setSessionConcessionEarned] = useState<number>(0);
   const [sessionLostCash, setSessionLostCash] = useState<number>(0);
@@ -708,12 +718,15 @@ export default function App() {
             bumpChallenge('chal-replay', 1);
           }
         },
+        onHistoricalUpdate: (state) => {
+          setHistoricalPlayback(state);
+        },
         onHomeRunHit: () => {
           setCelebrationPulse((p) => p + 1);
           sfxRef.current?.play('homerun');
           sfxRef.current?.play('crowd');
           bumpChallenge('chal-first-hr', 1);
-          commentatorRef.current?.speak('Crushed! That ball is outta here!', 'pbp', { priority: 2 });
+          commentatorRef.current?.speak('Crushed! That ball is outta here!', 'pbp', { priority: true });
           window.setTimeout(() => engineRef.current?.triggerInstantReplay(), 900);
         },
         onContextLost: () => {
@@ -842,6 +855,15 @@ export default function App() {
     setActivePreset(id);
     engineRef.current?.setCameraPreset(id);
   };
+
+  const handleFocusLandmark = useCallback((landmarkId: string) => {
+    setAutoRotate(false);
+    engineRef.current?.focusLandmark(landmarkId);
+    const found = INDIANAPOLIS_LANDMARKS.find((l) => l.id === landmarkId);
+    if (found) {
+      showToast(`3D Camera sweeping to ${found.shortName}`);
+    }
+  }, [showToast]);
 
   const handleChangeHour = (h: number) => {
     setHourOfDay(h);
@@ -1860,6 +1882,12 @@ export default function App() {
         }}
         onOpenMap={() => setMapOpen(true)}
         onOpenGuide={() => setGuideOpen(true)}
+        onOpenHistory={() => {
+          setDrawerTab(null);
+          setOwnerOpen(false);
+          setStudioTab('historical');
+          setStudioOpen(true);
+        }}
         onOpenStudio={() => {
           setDrawerTab(null);
           setOwnerOpen(false);
@@ -2104,6 +2132,67 @@ export default function App() {
         </div>
       )}
 
+      {/* Floating Historical Play-by-Play Controls Bar */}
+      {historicalPlayback.active && historicalPlayback.game && !studioOpen && !mapOpen && !ownerOpen && !kidGame.active && (
+        <div className="pointer-events-auto fixed bottom-24 left-1/2 z-30 flex max-w-[94vw] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl border border-[#d4a34b]/45 bg-[#0b1526]/92 px-3 py-2 text-xs text-white shadow-2xl backdrop-blur sm:bottom-20">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#d4a34b]">
+              <span>Real Game Replay</span>
+              <span className="text-white/40">·</span>
+              <span>
+                Play {Math.min(historicalPlayback.playIndex + 1, historicalPlayback.game.plays.length)}/
+                {historicalPlayback.game.plays.length}
+              </span>
+            </div>
+            <div className="max-w-[260px] truncate text-xs font-semibold text-white">
+              {historicalPlayback.game.title}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => engineRef.current?.prevHistoricalPlay()}
+              disabled={historicalPlayback.playIndex <= 0}
+              className="rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+            >
+              Prev
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.setHistoricalAutoPlay(!historicalPlayback.autoPlay)}
+              className="rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/20 cursor-pointer"
+            >
+              {historicalPlayback.autoPlay ? 'Pause' : 'Auto'}
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.nextHistoricalPlay()}
+              className="rounded-md bg-white/10 px-2 py-1 text-[11px] font-semibold hover:bg-white/20 cursor-pointer"
+            >
+              Next
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStudioTab('historical');
+                setStudioOpen(true);
+              }}
+              className="rounded-md bg-[#164030] px-2 py-1 text-[11px] font-semibold text-[#fef3c7] hover:bg-[#1d543f] cursor-pointer"
+            >
+              Log
+            </button>
+            <button
+              type="button"
+              onClick={() => engineRef.current?.stopHistoricalGame()}
+              className="rounded-md bg-[#b51e2e] px-2 py-1 text-[11px] font-bold text-white hover:brightness-110 cursor-pointer"
+            >
+              Exit
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Interactive Google Maps Neighborhood Panel */}
       <NeighborhoodMapPanel
         open={mapOpen}
@@ -2111,6 +2200,7 @@ export default function App() {
         traffic={traffic}
         weather={weather}
         clockText={clockText}
+        onFocusLandmark={handleFocusLandmark}
       />
 
       {/* Challenges, Best Scores, Guide, Accessibility, Review & Scenario JSON Export/Import */}
@@ -2127,7 +2217,7 @@ export default function App() {
         onImportScenario={handleImportScenario}
       />
 
-      {/* Franchise Studio: Season Schedule, Entertainer Deals, Decision Trail, Investor Board, Academy & Voice */}
+      {/* Franchise Studio: Season Schedule, Replay Games, Indy AI Hub, Entertainer Deals, Trail, Board, Academy & Voice */}
       <FranchiseStudioModal
         open={studioOpen}
         initialTab={studioTab}
@@ -2147,6 +2237,31 @@ export default function App() {
         onUpdateVoice={handleUpdateVoice}
         onUpdateStylePreset={handleUpdateStylePreset}
         onPreviewVoice={handlePreviewVoice}
+        historicalPlayback={historicalPlayback}
+        onStartHistoricalGame={(g: HistoricalGame, idx = 0, auto = true) => {
+          setDrawerTab(null);
+          setOwnerOpen(false);
+          setAutoSim(false);
+          if (!audioOn) {
+            setAudioOn(true);
+            void engineRef.current?.setAudioEnabled(true);
+          }
+          setHourOfDay(g.timeOfDayHour);
+          engineRef.current?.startHistoricalGame(g, idx, auto);
+          showToast(`Replaying: ${g.title}`);
+        }}
+        onPlayHistoricalIndex={(idx) => engineRef.current?.playHistoricalIndex(idx)}
+        onNextHistoricalPlay={() => engineRef.current?.nextHistoricalPlay()}
+        onPrevHistoricalPlay={() => engineRef.current?.prevHistoricalPlay()}
+        onToggleHistoricalAuto={(auto) => engineRef.current?.setHistoricalAutoPlay(auto)}
+        onStopHistoricalGame={() => engineRef.current?.stopHistoricalGame()}
+        onFocusLandmark={handleFocusLandmark}
+        onOpenDrawer={(tab) => {
+          setOwnerOpen(false);
+          setDrawerTab(tab);
+          if (tab === 'concessions') handleSelectPreset('concessions');
+          if (tab === 'store') handleSelectPreset('teamstore');
+        }}
       />
 
       {careerOpen && (

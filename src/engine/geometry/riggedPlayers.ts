@@ -252,12 +252,35 @@ export class RiggedPlayers {
     }
   }
 
+  public setAwayIdentity(word: string, trimHex = 0x1d3a8a, accentHex = 0xf4f4ef) {
+    const cleanWord = word.toUpperCase().slice(0, 10) || 'VISITORS';
+    const accentCss = `#${accentHex.toString(16).padStart(6, '0')}`;
+    const trimCss = `#${trimHex.toString(16).padStart(6, '0')}`;
+    LETTERING.away = { word: cleanWord, fill: trimCss, outline: accentCss };
+    TEAM_COLORS.away = {
+      ...TEAM_COLORS.away,
+      Socks: trimHex,
+      Belt: trimHex,
+      Cap: trimHex,
+      Trim: accentHex,
+      Helmet: trimHex,
+      Gear: trimHex,
+    };
+    for (const key of Array.from(this.matCache.keys())) {
+      if (key.includes('|away|')) this.matCache.delete(key);
+    }
+    for (const r of this.rigs) {
+      if (r.team === 'away') this.applyLook(r);
+    }
+  }
+
   /** Puts a name and number on a player's jersey. */
   public setNameplate(role: string, name: string, number: string) {
-    this.plates.set(role, [name.toUpperCase(), number]);
+    const upper = name.toUpperCase();
+    this.plates.set(role, [upper, number]);
     const r = this.rigs.find((x) => x.role === role);
-    if (!r || (r.name === name && r.number === number)) return;
-    r.name = name.toUpperCase();
+    if (!r || (r.name === upper && r.number === number)) return;
+    r.name = upper;
     r.number = number;
     this.applyLook(r);
   }
