@@ -27,6 +27,11 @@ interface Rigged {
   current: THREE.AnimationAction | null;
   base: Clip;
   oneShot: boolean;
+  /** per-player variation so no two players move in lockstep */
+  tempo: number;
+  phase: number;
+  /** small eased body offset (pre-pitch load, prep step) on top of the clip */
+  nudge: { z: number; goal: number; back: number };
   lastPos: THREE.Vector3;
   speed: number;
   heading: number;
@@ -39,7 +44,7 @@ const TEAM_COLORS: Record<string, Record<string, number>> = {
   ump: { Jersey: 0x1b2230, Pants: 0x4b5563, Socks: 0x111827, Belt: 0x111827, Cap: 0x111827, Shoes: 0x0b0b0e, Trim: 0x1b2230, Helmet: 0x111827, Gear: 0x111827 },
 };
 const LETTERING: Record<string, { word: string; fill: string; outline: string }> = {
-  home: { word: 'INDIANS', fill: '#142238', outline: '#b51e2e' },
+  home: { word: 'INDY', fill: '#142238', outline: '#b51e2e' },
   away: { word: 'COMETS', fill: '#1d3a8a', outline: '#f4f4ef' },
   ump: { word: '', fill: '#e5e7eb', outline: '#111827' },
 };
@@ -177,11 +182,13 @@ export class RiggedPlayers {
       const rig: Rigged = {
         role, team, skinIdx: i * 5 + 2, name: nm, number: num,
         src, model, mixer, actions, current: null, base: baseClipFor(role), oneShot: false,
+        tempo: 0.9 + ((i * 37) % 21) / 100, phase: (i * 1.7) % 6.28, nudge: { z: 0, goal: 0, back: 0 },
         lastPos: src.group.getWorldPosition(new THREE.Vector3()), speed: 0, heading: 0, cooldown: 0,
       };
       mixer.addEventListener('finished', () => {
         rig.oneShot = false;
-        this.fadeTo(rig, rig.base, 0.25);
+        // follow-through settles back into the player's base pose (stance, set, crouch, ready)
+        this.fadeTo(rig, rig.base, 0.3);
       });
       this.applyLook(rig);
       this.fadeTo(rig, rig.base, 0);
@@ -237,8 +244,21 @@ export class RiggedPlayers {
 
   /**
    * Which side is batting. In the batting modes you hit for Indianapolis, so the
-   * defense wears road gray; in Pitcher's Duel and the ambient game the Indians field.
+   * defense wears road gray; in Pitcher's Duel and the ambient game the Indy field.
    */
+  /** Unlockable home uniform sets: whites, throwback cream, navy alternate. */
+  public setUniformSet(id: string) {
+    const sets: Record<string, Record<string, number>> = {
+      home: { Jersey: 0xf4f4ef, Pants: 0xf0efe9, Socks: 0x142238, Belt: 0x142238, Cap: 0x142238, Trim: 0xb51e2e, Helmet: 0x142238, Gear: 0x142238 },
+      throwback: { Jersey: 0xe9dcc0, Pants: 0xe4d6b8, Socks: 0x1b2a4a, Belt: 0x3a2a1a, Cap: 0x1b2a4a, Trim: 0x1b2a4a, Helmet: 0x1b2a4a, Gear: 0x1b2a4a },
+      alt: { Jersey: 0x142238, Pants: 0xf0efe9, Socks: 0x142238, Belt: 0x142238, Cap: 0x142238, Trim: 0xb51e2e, Helmet: 0x142238, Gear: 0x142238 },
+    };
+    const set = sets[id] ?? sets.home;
+    Object.assign(TEAM_COLORS.home, set);
+    LETTERING.home.fill = id === 'alt' ? '#f4f4ef' : '#142238';
+    for (const r of this.rigs) if (r.team === 'home') this.applyLook(r);
+  }
+
   public setBattingTeam(team: 'home' | 'away') {
     this.battingTeam = team;
     const field = team === 'home' ? 'away' : 'home';
@@ -293,9 +313,15 @@ export class RiggedPlayers {
     r.model.scale.x = hand === 'L' ? -1 : 1;
   }
 
+  /** Debug log of clip changes: lets tests prove a take never swings and one input swings once. */
+  public clipLog: { t: number; role: string; clip: string }[] = [];
+  private clock = 0;
+
   private fadeTo(rig: Rigged, name: string, dur: number, startAt = 0) {
     const next = rig.actions[name];
     if (!next || next === rig.current) return;
+    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role: rig.role, clip: name });
+    if (this.clipLog.length > 400) this.clipLog.splice(0, 100);
     next.reset();
     next.time = startAt;
     next.enabled = true;
@@ -306,7 +332,10 @@ export class RiggedPlayers {
     rig.current = next;
   }
 
-  /** Plays a one-shot clip (swing, pitch, celebrate, throw) for a role. */
+  /**
+   * Plays a one-shot clip (swing, pitch, celebrate, throw) for a role. Only game events call
+   * this: a real swing input or AI swing decision, a pitch release, a catch, a celebration.
+   */
   public play(role: string, clip: Clip, startAt = 0) {
     const rig = this.rigs.find((r) => r.role === role);
     if (!rig || !rig.actions[clip]) return;
@@ -314,6 +343,7 @@ export class RiggedPlayers {
     rig.cooldown = 0.6;
     const a = rig.actions[clip];
     if (a === rig.current) {
+      this.clipLog.push({ t: Number(this.clock.toFixed(2)), role: rig.role, clip });
       a.reset();
       a.time = startAt;
       a.play();
@@ -323,8 +353,39 @@ export class RiggedPlayers {
   }
 
   private tmpPos = new THREE.Vector3();
+  /** A check swing: the bat starts forward, stops, and the batter resets into his stance. */
+  public checkSwing(role = 'batter') {
+    const rig = this.rigs.find((r) => r.role === role);
+    if (!rig || !rig.actions.swing) return;
+    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role, clip: 'check' });
+    const a = rig.actions.swing;
+    rig.oneShot = true;
+    this.fadeTo(rig, 'swing', 0.06, 0.02);
+    a.timeScale = 0.6;
+    window.setTimeout(() => {
+      a.timeScale = 1;
+      rig.oneShot = false;
+      this.fadeTo(rig, rig.base, 0.22);
+    }, 230);
+  }
+
+  /** Small eased body shift on top of the clip: a batter's load (-) or a fielder's prep step (+). */
+  public nudge(role: string, dz: number, holdSec = 0.35) {
+    const rig = this.rigs.find((r) => r.role === role);
+    if (!rig) return;
+    rig.nudge.goal = dz;
+    rig.nudge.back = holdSec;
+  }
+
+  public setBase(role: string, clip: Clip) {
+    const rig = this.rigs.find((r) => r.role === role);
+    if (!rig) return;
+    rig.base = clip;
+    if (!rig.oneShot && rig.speed <= 3) this.fadeTo(rig, clip, 0.25);
+  }
 
   public update(dt: number) {
+    this.clock += dt;
     if (!this.ready) return;
     const p = this.tmpPos;
     for (const rig of this.rigs) {
@@ -337,17 +398,26 @@ export class RiggedPlayers {
       rig.lastPos.copy(p);
       rig.cooldown = Math.max(0, rig.cooldown - dt);
 
-      // Detect actions the legacy engine drives through the block figure's limbs.
-      if (!rig.oneShot && rig.cooldown <= 0) {
-        if (rig.role === 'batter' && rig.src.batPivot && rig.src.batPivot.rotation.y < -1.0) this.play('batter', 'swing', 0.12);
-        else if (rig.role === 'pitcher' && rig.src.rightArm.rotation.x < -1.2) this.play('pitcher', 'pitch', 0.55);
-      }
-
+      // Clips are driven by game events only (see play/checkSwing). The old version also read the
+      // hidden block figure's limb angles here; a bat held past the threshold after a swing kept
+      // re-triggering the swing clip every 0.6 s, which is the "keeps swinging" bug.
       if (!rig.oneShot) {
-        const want: Clip = rig.speed > 4 ? 'run' : rig.base;
-        if (rig.current !== rig.actions[want]) this.fadeTo(rig, want, 0.2);
-        if (want === 'run') rig.actions.run.timeScale = THREE.MathUtils.clamp(rig.speed / 22, 0.6, 1.5);
+        const want: Clip = rig.speed > 3 ? 'run' : rig.base;
+        if (rig.current !== rig.actions[want]) this.fadeTo(rig, want, want === 'run' ? 0.18 : 0.3);
+        // one run cycle covers about 14.5 ft at timeScale 1, so matching speed keeps feet planted
+        if (want === 'run') rig.actions.run.timeScale = THREE.MathUtils.clamp(rig.speed / 22, 0.3, 1.6);
+        else if (rig.current) rig.current.timeScale = rig.tempo;
       }
+      // eased load / prep step, then settle back
+      if (rig.nudge.back > 0) {
+        rig.nudge.back -= dt;
+        if (rig.nudge.back <= 0) rig.nudge.goal = 0;
+      }
+      rig.nudge.z = THREE.MathUtils.damp(rig.nudge.z, rig.nudge.goal, 9, dt);
+      // idle weight shift: a slow sway that differs per player
+      const sway = !rig.oneShot && rig.speed <= 3 ? Math.sin(this.clock * 1.1 * rig.tempo + rig.phase) * 0.018 : 0;
+      rig.model.rotation.z = THREE.MathUtils.damp(rig.model.rotation.z, sway, 4, dt);
+      rig.model.position.z = rig.nudge.z;
 
       // Face the direction of travel while running, otherwise the engine's facing.
       if (rig.speed > 4) {

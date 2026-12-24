@@ -21,6 +21,9 @@ import type { GameSnapshot, VenueDrawerTab } from '../types/stadium';
 import { IndyOriginalCrest } from './SvgAssets';
 
 interface TopHudProps {
+  onOpenPlayers?: () => void;
+  playerName?: string;
+  playerColor?: string;
   game: GameSnapshot;
   audioOn: boolean;
   musicOn: boolean;
@@ -59,6 +62,9 @@ function BaseDot({ on }: { on: boolean }) {
 }
 
 export function TopHud({
+  onOpenPlayers,
+  playerName,
+  playerColor,
   game,
   audioOn,
   musicOn,
@@ -90,6 +96,17 @@ export function TopHud({
   return (
     <header className="pointer-events-none fixed top-0 left-0 right-0 z-20 flex items-start justify-between gap-2 px-2.5 sm:px-4 pt-[max(0.5rem,env(safe-area-inset-top))]">
       <div className="flex items-start gap-1.5 min-w-0 shrink">
+        {onOpenPlayers && (
+          <button
+            onClick={onOpenPlayers}
+            aria-label={`Player ${playerName ?? ''}. Switch or add players`}
+            title="Players on this device"
+            className="pointer-events-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-black text-white ring-2 ring-white/25 cursor-pointer"
+            style={{ background: playerColor ?? '#b51e2e' }}
+          >
+            {(playerName ?? 'P').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join('')}
+          </button>
+        )}
         <button
           onClick={onToggleOwner}
           title="Open Owner's Office"

@@ -7,15 +7,19 @@
  *   crowd gasps, broadcast scene-cut whooshes, storyline stingers, umpire chimes, rain/thunder, & traffic horns.
  */
 
-export type MusicTrackId = 'organ' | 'funk' | 'stretch';
+export type MusicTrackId = 'organ' | 'funk' | 'stretch' | 'menu' | 'office' | 'night';
 
+/** Every track is original procedural music made here in Web Audio, except the waltz, which follows a public-domain 1908 tune. */
 export const MUSIC_TRACK_LABELS: Record<MusicTrackId, string> = {
+  menu: 'Title Theme',
   organ: 'Ballpark Organ',
   funk: 'Walk-Up Funk',
   stretch: '7th Inning Waltz',
+  office: 'Front Office Groove',
+  night: 'Night Lights',
 };
 
-const MUSIC_TRACK_ORDER: MusicTrackId[] = ['organ', 'funk', 'stretch'];
+const MUSIC_TRACK_ORDER: MusicTrackId[] = ['menu', 'organ', 'funk', 'stretch', 'office', 'night'];
 
 export class BallparkAudio {
   private ctx: AudioContext | null = null;
@@ -25,6 +29,11 @@ export class BallparkAudio {
   private musicTimer: number | null = null;
   private crowdEventTimer: number | null = null;
   private musicStep = 0;
+  /** 0 calm .. 1 big moment: adds drum and lead layers and opens the filter */
+  private musicIntensity = 0.4;
+  private musicVolume = 0.55;
+  private musicLP: BiquadFilterNode | null = null;
+  private lastVendorAt = 0;
   private crowdBaseLevel = 0.08;
   /** Short-lived excitement after big plays; decays back to the resting bed. */
   private excitement = 0;
@@ -105,7 +114,7 @@ export class BallparkAudio {
   public setMusicEnabled(on: boolean) {
     this.musicEnabled = on;
     if (this.ctx && this.musicGain) {
-      this.musicGain.gain.setTargetAtTime(on ? 0.22 : 0, this.ctx.currentTime, 0.22);
+      this.musicGain.gain.setTargetAtTime(on ? 0.4 * this.musicVolume : 0, this.ctx.currentTime, 0.22);
     }
     if (this.enabled && on) this.startMusicLoop();
     else this.stopMusicLoop();
@@ -160,7 +169,11 @@ export class BallparkAudio {
     this.reverbBus.connect(this.masterGain);
 
     this.musicGain = ctx.createGain();
-    this.musicGain.gain.value = this.musicEnabled ? 0.22 : 0;
+    this.musicGain.gain.value = this.musicEnabled ? 0.4 * this.musicVolume : 0;
+    this.musicLP = ctx.createBiquadFilter();
+    this.musicLP.type = 'lowpass';
+    this.musicLP.frequency.value = 2200 + this.musicIntensity * 9000;
+    this.musicLP.connect(this.musicGain);
     this.musicGain.connect(this.masterGain);
     this.musicGain.connect(this.reverbSendGain);
 
@@ -357,8 +370,10 @@ export class BallparkAudio {
         this.spawnApplauseBurst(3 + Math.floor(Math.random() * (3 + fill * 6)), 0.035 + fill * 0.04, 1.2 + Math.random());
       } else if (r < 0.94) {
         this.spawnVocalSwell(0.04 + fill * 0.05, 460 + Math.random() * 120, 700 + Math.random() * 200, 1.6 + Math.random());
-      } else {
+      } else if (Math.random() < 0.5) {
         this.spawnDistantWoo(0.025 + Math.random() * 0.015);
+      } else {
+        this.playVendorCall();
       }
     };
     this.crowdEventTimer = window.setTimeout(tick, 3000 + Math.random() * 5000);
@@ -523,8 +538,165 @@ export class BallparkAudio {
 
   // --- Rich Multi-Rank Ballpark Music Sequencer (3 Tracks) ---
 
+  public setMusicVolume(v: number) {
+    this.musicVolume = Math.max(0, Math.min(1, v));
+    if (this.ctx && this.musicGain && this.musicEnabled) this.musicGain.gain.setTargetAtTime(0.4 * this.musicVolume, this.ctx.currentTime, 0.2);
+  }
+
+  /** Adaptive intensity: the game raises it for rallies, late innings and big moments. */
+  public setMusicIntensity(v: number) {
+    this.musicIntensity = Math.max(0, Math.min(1, v));
+    if (this.ctx && this.musicLP) this.musicLP.frequency.setTargetAtTime(2200 + this.musicIntensity * 9000, this.ctx.currentTime, 0.8);
+  }
+
+  /** Soft detuned pad chord (two saws per note, slow attack, lowpassed). */
+  private triggerPad(freqs: number[], startTime: number, dur: number, vol: number) {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    out.gain.setValueAtTime(0.0001, startTime);
+    out.gain.linearRampToValueAtTime(vol, startTime + Math.min(0.9, dur * 0.35));
+    out.gain.setValueAtTime(vol, startTime + dur * 0.7);
+    out.gain.linearRampToValueAtTime(0.0001, startTime + dur);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 1100;
+    lp.Q.value = 0.4;
+    out.connect(lp).connect(this.musicLP ?? this.musicGain);
+    freqs.forEach((f) => {
+      [-6, 6].forEach((cents) => {
+        const o = ctx.createOscillator();
+        o.type = 'sawtooth';
+        o.frequency.value = f;
+        o.detune.value = cents;
+        const g = ctx.createGain();
+        g.gain.value = 0.18 / freqs.length;
+        o.connect(g).connect(out);
+        o.start(startTime);
+        o.stop(startTime + dur + 0.05);
+      });
+    });
+  }
+
+  /** Plucked / electric-piano style tone: sine body with a short FM bite. */
+  private triggerKeys(freq: number, startTime: number, dur: number, vol: number, bright = 1) {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const car = ctx.createOscillator();
+    car.type = 'sine';
+    car.frequency.value = freq;
+    const mod = ctx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.value = freq * 2;
+    const modG = ctx.createGain();
+    modG.gain.setValueAtTime(freq * 1.4 * bright, startTime);
+    modG.gain.exponentialRampToValueAtTime(freq * 0.05, startTime + 0.35);
+    mod.connect(modG).connect(car.frequency);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, startTime);
+    g.gain.linearRampToValueAtTime(vol, startTime + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, startTime + dur);
+    car.connect(g).connect(this.musicLP ?? this.musicGain);
+    car.start(startTime);
+    mod.start(startTime);
+    car.stop(startTime + dur + 0.05);
+    mod.stop(startTime + dur + 0.05);
+  }
+
+  /** Home run stinger: organ run up into a held major chord. */
+  public playHomeRunStinger() {
+    if (!this.enabled || !this.ctx || !this.musicGain) return;
+    const now = this.ctx.currentTime + 0.05;
+    const wasOff = !this.musicEnabled;
+    if (wasOff) this.musicGain.gain.setTargetAtTime(0.4 * this.musicVolume, now, 0.05);
+    [261.63, 329.63, 392, 523.25, 659.25, 783.99].forEach((f, i) => this.triggerDrawbarOrgan(f, now + i * 0.06, 0.12, 0.13));
+    [523.25, 659.25, 783.99, 1046.5].forEach((f) => this.triggerDrawbarOrgan(f, now + 0.42, 1.6, 0.08));
+    this.triggerDrumKick(now + 0.42, 0.3);
+    if (wasOff) this.musicGain.gain.setTargetAtTime(0, now + 2.4, 0.4);
+  }
+
   private startMusicLoop() {
     if (this.musicTimer !== null || !this.ctx || !this.musicGain) return;
+
+    if (this.musicTrack === 'menu') {
+      // Title Theme: D major, I-vi-IV-V with a rising pluck arpeggio and a soft kick (92 bpm, 8th steps)
+      const prog = [
+        [146.83, 293.66, 369.99, 440.0],
+        [123.47, 246.94, 293.66, 369.99],
+        [98.0, 196.0, 246.94, 293.66],
+        [110.0, 220.0, 277.18, 329.63],
+      ];
+      const lead = [587.33, 0, 659.25, 739.99, 0, 880, 739.99, 0, 659.25, 0, 587.33, 493.88, 0, 587.33, 0, 0];
+      this.musicTimer = window.setInterval(() => {
+        if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+        const now = this.ctx.currentTime;
+        const s = this.musicStep % 32;
+        const bar = Math.floor(s / 8) % 4;
+        const ch = prog[bar];
+        if (s % 8 === 0) {
+          this.triggerPad(ch.slice(1), now, 2.7, 0.22);
+          this.triggerBassNote(ch[0], now, 1.2, 0.24);
+        }
+        this.triggerKeys(ch[1 + (s % 3)] * 2, now, 0.45, 0.05 + this.musicIntensity * 0.03, 0.6);
+        if (this.musicIntensity > 0.35 && s % 4 === 0) this.triggerDrumKick(now, 0.16);
+        if (this.musicIntensity > 0.55 && s % 2 === 1) this.triggerHiHat(now, 0.03);
+        const m = lead[this.musicStep % 16];
+        if (m > 0 && this.musicStep % 64 >= 32) this.triggerKeys(m, now, 0.7, 0.07, 1.1);
+        this.musicStep = (this.musicStep + 1) % 64;
+      }, 326);
+      return;
+    }
+
+    if (this.musicTrack === 'office') {
+      // Front Office Groove: laid-back 7th chords, soft hats, round bass (78 bpm swing)
+      const chords = [
+        [174.61, 220.0, 261.63, 329.63], // Fmaj7
+        [164.81, 196.0, 246.94, 293.66], // Em7
+        [146.83, 174.61, 220.0, 261.63], // Dm7
+        [196.0, 246.94, 293.66, 349.23], // G7
+      ];
+      this.musicTimer = window.setInterval(() => {
+        if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+        const now = this.ctx.currentTime;
+        const s = this.musicStep % 64;
+        const bar = Math.floor(s / 16) % 4;
+        const ch = chords[bar];
+        if (s % 16 === 0 || s % 16 === 10) ch.forEach((f) => this.triggerKeys(f, now, 1.8, 0.045, 0.5));
+        if (s % 8 === 0) this.triggerBassNote(ch[0] * 0.5, now, 0.6, 0.22);
+        if (s % 8 === 6) this.triggerBassNote(ch[2] * 0.5, now, 0.3, 0.15);
+        if (s % 2 === 1) this.triggerHiHat(now, 0.022 + this.musicIntensity * 0.02);
+        if (this.musicIntensity > 0.3 && (s % 16 === 0 || s % 16 === 7)) this.triggerDrumKick(now, 0.14);
+        if (this.musicIntensity > 0.3 && s % 16 === 8) this.triggerDrumSnare(now, 0.07);
+        this.musicStep = (this.musicStep + 1) % 64;
+      }, 192);
+      return;
+    }
+
+    if (this.musicTrack === 'night') {
+      // Night Lights: slow A minor pads with a bell melody (70 bpm)
+      const prog = [
+        [110.0, 220.0, 261.63, 329.63],
+        [87.31, 174.61, 220.0, 261.63],
+        [130.81, 261.63, 329.63, 392.0],
+        [98.0, 196.0, 246.94, 293.66],
+      ];
+      const bell = [659.25, 0, 0, 587.33, 523.25, 0, 0, 0, 493.88, 0, 523.25, 0, 440.0, 0, 0, 0];
+      this.musicTimer = window.setInterval(() => {
+        if (!this.enabled || !this.musicEnabled || !this.ctx || !this.musicGain) return;
+        const now = this.ctx.currentTime;
+        const s = this.musicStep % 32;
+        const ch = prog[Math.floor(s / 8) % 4];
+        if (s % 8 === 0) {
+          this.triggerPad(ch.slice(1), now, 3.6, 0.26);
+          this.triggerBassNote(ch[0], now, 2.4, 0.2);
+        }
+        const b = bell[this.musicStep % 16];
+        if (b > 0) this.triggerKeys(b, now, 1.6, 0.06, 1.6);
+        if (this.musicIntensity > 0.5 && s % 4 === 0) this.triggerDrumKick(now, 0.12);
+        this.musicStep = (this.musicStep + 1) % 64;
+      }, 428);
+      return;
+    }
 
     if (this.musicTrack === 'funk') {
       // Energetic Stadium Walk-Up Funk (116 BPM feel -> 129ms 16th steps)
@@ -652,7 +824,7 @@ export class BallparkAudio {
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 2600;
-    out.connect(lp).connect(this.musicGain);
+    out.connect(lp).connect((this.musicLP ?? this.musicGain));
 
     // Drawbars: 8' (fundamental), 4' (octave), 2-2/3' (fifth)
     const harmonics: [number, number, OscillatorType][] = [
@@ -685,7 +857,7 @@ export class BallparkAudio {
     g.gain.setValueAtTime(0.001, startTime);
     g.gain.linearRampToValueAtTime(vol, startTime + 0.015);
     g.gain.exponentialRampToValueAtTime(0.001, startTime + dur);
-    osc.connect(lp).connect(g).connect(this.musicGain);
+    osc.connect(lp).connect(g).connect((this.musicLP ?? this.musicGain));
     osc.start(startTime);
     osc.stop(startTime + dur + 0.04);
   }
@@ -699,7 +871,7 @@ export class BallparkAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(vol, startTime);
     g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.16);
-    osc.connect(g).connect(this.musicGain);
+    osc.connect(g).connect((this.musicLP ?? this.musicGain));
     osc.start(startTime);
     osc.stop(startTime + 0.18);
   }
@@ -715,7 +887,7 @@ export class BallparkAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(vol, startTime);
     g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.09);
-    n.connect(bp).connect(g).connect(this.musicGain);
+    n.connect(bp).connect(g).connect((this.musicLP ?? this.musicGain));
     n.start(startTime);
     n.stop(startTime + 0.1);
   }
@@ -730,7 +902,7 @@ export class BallparkAudio {
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(vol, startTime);
     g.gain.exponentialRampToValueAtTime(0.001, startTime + 0.04);
-    n.connect(hp).connect(g).connect(this.musicGain);
+    n.connect(hp).connect(g).connect((this.musicLP ?? this.musicGain));
     n.start(startTime);
     n.stop(startTime + 0.05);
   }
@@ -809,16 +981,48 @@ export class BallparkAudio {
   }
 
   /** Realistic 3-layer sweet-spot ash/maple bat CRACK with stadium slapback echo */
-  public playBatCrack(power = 0.85) {
+  public playBatCrack(power = 0.85, quality: 'barrel' | 'jammed' | 'tip' = power >= 0.78 ? 'barrel' : power <= 0.5 ? 'jammed' : 'barrel') {
     if (!this.enabled || !this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const vol = Math.max(0.4, Math.min(1.0, power));
+    // Every crack is a little different; jammed swings thud and buzz, off-the-end swings click thin
+    const vary = 0.94 + Math.random() * 0.12;
+    if (quality === 'jammed' || quality === 'tip') {
+      const thin = quality === 'tip';
+      const o = ctx.createOscillator();
+      o.type = thin ? 'square' : 'triangle';
+      o.frequency.setValueAtTime((thin ? 1450 : 240) * vary, now);
+      o.frequency.exponentialRampToValueAtTime(thin ? 700 : 90, now + (thin ? 0.03 : 0.12));
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(thin ? 0.22 : 0.6 * vol, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (thin ? 0.05 : 0.16));
+      o.connect(g).connect(this.masterGain);
+      if (this.reverbSendGain) g.connect(this.reverbSendGain);
+      o.start(now);
+      o.stop(now + 0.18);
+      if (!thin) {
+        // the sting of a jammed bat: a low wooden buzz
+        const bz = ctx.createOscillator();
+        bz.type = 'sawtooth';
+        bz.frequency.value = 62 * vary;
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.09, now + 0.01);
+        bg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+        const bl = ctx.createBiquadFilter();
+        bl.type = 'lowpass';
+        bl.frequency.value = 380;
+        bz.connect(bl).connect(bg).connect(this.masterGain);
+        bz.start(now);
+        bz.stop(now + 0.24);
+      }
+      return;
+    }
 
     // Layer 1: Hollow barrel wood resonance
     const wood = ctx.createOscillator();
     wood.type = 'triangle';
-    wood.frequency.setValueAtTime(660 + vol * 160, now);
+    wood.frequency.setValueAtTime((660 + vol * 160) * vary, now);
     wood.frequency.exponentialRampToValueAtTime(195, now + 0.065);
     const woodG = ctx.createGain();
     woodG.gain.setValueAtTime(0.85 * vol, now);
@@ -833,7 +1037,7 @@ export class BallparkAudio {
     snap.buffer = this.noiseBuffer;
     const snapBP = ctx.createBiquadFilter();
     snapBP.type = 'bandpass';
-    snapBP.frequency.value = 2350 + vol * 550;
+    snapBP.frequency.value = (2350 + vol * 550) * vary;
     snapBP.Q.value = 2.8;
     const snapG = ctx.createGain();
     snapG.gain.setValueAtTime(0.95 * vol, now);
@@ -893,25 +1097,102 @@ export class BallparkAudio {
     osc.stop(now + 0.23);
   }
 
-  public playUmpireCall(kind: 'strike' | 'out' | 'safe') {
+  /**
+   * A formant-synthesized shout so umpire calls sound like a voice, not a beep:
+   * a buzzy source through three vowel filters that glide between vowels.
+   */
+  private shout(vowels: [number, number, number][], pitch: [number, number], dur: number, vol: number, dest?: AudioNode, consonant = 0) {
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+    const src = ctx.createOscillator();
+    src.type = 'sawtooth';
+    src.frequency.setValueAtTime(pitch[0], now);
+    src.frequency.linearRampToValueAtTime(pitch[1], now + dur);
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(vol, now + 0.04);
+    env.gain.setValueAtTime(vol, now + dur * 0.7);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    const out = dest ?? this.masterGain;
+    [0, 1, 2].forEach((k) => {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = k === 0 ? 6 : 9;
+      vowels.forEach((v, i) => {
+        const t = now + (i / Math.max(1, vowels.length - 1)) * dur * 0.8;
+        if (i === 0) bp.frequency.setValueAtTime(v[k], t);
+        else bp.frequency.linearRampToValueAtTime(v[k], t);
+      });
+      const g = ctx.createGain();
+      g.gain.value = k === 0 ? 1 : k === 1 ? 0.6 : 0.3;
+      src.connect(bp).connect(g).connect(env);
+    });
+    env.connect(out);
+    if (this.reverbSendGain) env.connect(this.reverbSendGain);
+    src.start(now);
+    src.stop(now + dur + 0.05);
+    if (consonant > 0 && this.noiseBuffer) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 3800;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(consonant, now - 0.005);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      n.connect(hp).connect(ng).connect(out);
+      n.start(now - 0.005);
+      n.stop(now + 0.08);
+    }
+  }
+
+  /** Far-off vendor call, muffled through the crowd bus so it sits behind the action. */
+  public playVendorCall() {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastVendorAt < 30) return;
+    this.lastVendorAt = now;
+    const p = 150 + Math.random() * 40;
+    this.shout([[700, 1200, 2500], [500, 1700, 2500], [450, 800, 2800]], [p * 1.25, p], 0.75, 0.05, this.ambienceLP ?? undefined, 0);
+  }
+
+  /** PA chime before announcements: four soft bell tones. */
+  public playPaChime() {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const seq: number[] =
-      kind === 'strike' ? [330, 440] : kind === 'out' ? [311.13, 220] : [392, 523.25];
-    seq.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
-      const osc = this.ctx.createOscillator();
-      osc.type = 'triangle';
-      osc.frequency.value = f;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.001, now + idx * 0.1);
-      g.gain.linearRampToValueAtTime(0.14, now + idx * 0.1 + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.12);
-      osc.connect(g).connect(this.masterGain);
+    [659.25, 523.25, 587.33, 392.0].forEach((f, i) => {
+      const o = this.ctx!.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const o2 = this.ctx!.createOscillator();
+      o2.type = 'sine';
+      o2.frequency.value = f * 2.76;
+      const g = this.ctx!.createGain();
+      const t = now + i * 0.42;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+      const g2 = this.ctx!.createGain();
+      g2.gain.value = 0.18;
+      o.connect(g);
+      o2.connect(g2).connect(g);
+      g.connect(this.masterGain!);
       if (this.reverbSendGain) g.connect(this.reverbSendGain);
-      osc.start(now + idx * 0.1);
-      osc.stop(now + idx * 0.1 + 0.14);
+      o.start(t);
+      o2.start(t);
+      o.stop(t + 1.5);
+      o2.stop(t + 1.5);
     });
+  }
+
+  public playUmpireCall(kind: 'strike' | 'out' | 'safe') {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    // "Stee-rike!", "Out!", "Safe!" as formant shouts, pitch varied per call
+    const p = 118 + Math.random() * 22;
+    if (kind === 'strike') this.shout([[300, 2300, 3000], [270, 2300, 3000], [750, 1450, 2600], [400, 2000, 2550]], [p * 1.35, p * 0.95], 0.62, 0.11, undefined, 0.12);
+    else if (kind === 'out') this.shout([[650, 1100, 2500], [700, 1000, 2400], [350, 800, 2400]], [p * 1.3, p * 0.85], 0.42, 0.11);
+    else this.shout([[650, 1700, 2500], [450, 2000, 2600]], [p * 1.25, p], 0.48, 0.1, undefined, 0.14);
   }
 
   /** Realistic erupting stadium crowd roar + layered clapping shower + airhorn on HRs */

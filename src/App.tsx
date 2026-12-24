@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ProfilePicker, StorageNotice } from './components/ProfilePicker';
+import { activeSlot } from './data/profileStore';
 import { AnimatedIntroSplash } from './components/AnimatedIntroSplash';
 import { BottomDock } from './components/BottomDock';
 import { BroadcastTicker } from './components/BroadcastTicker';
@@ -139,6 +141,7 @@ export default function App() {
   const [ownerOpen, setOwnerOpen] = useState<boolean>(false);
   const [autoSim, setAutoSim] = useState<boolean>(false);
   const [splashOpen, setSplashOpen] = useState<boolean>(true);
+  const [playersOpen, setPlayersOpen] = useState(false);
   const [introOpen, setIntroOpen] = useState<boolean>(() => !franchise.introSeen);
   const [activeScenario, setActiveScenario] = useState<StoryScenario | null>(null);
   const [celebrationPulse, setCelebrationPulse] = useState<number>(0);
@@ -2061,6 +2064,9 @@ export default function App() {
 
       {/* Minimal Top HUD */}
       <TopHud
+        onOpenPlayers={() => setPlayersOpen(true)}
+        playerName={activeSlot().name}
+        playerColor={activeSlot().color}
         game={game}
         audioOn={audioOn}
         musicOn={musicOn}
@@ -2764,6 +2770,8 @@ export default function App() {
           onNextTrack={handleNextMusicTrack}
         />
       )}
+      <ProfilePicker open={playersOpen} onClose={() => setPlayersOpen(false)} onReload={() => window.location.reload()} onRenamedActive={() => undefined} />
+      <StorageNotice />
     </main>
   );
 }
