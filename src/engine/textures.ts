@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { repaint } from './scans';
 import { VICTORY_FIELD_WALL } from '../data/parkData';
 import type { GameSnapshot } from '../types/stadium';
 
@@ -629,6 +630,7 @@ export function createBrickBundle(maxAnisotropy: number, repeatX = 6, repeatY = 
   roughnessMap.repeat.set(repeatX, repeatY);
   roughnessMap.anisotropy = maxAnisotropy;
 
+  repaint({ brick: map, brick_n: normalMap, brick_a: roughnessMap });
   return { map, normalMap, roughnessMap };
 }
 
@@ -641,9 +643,10 @@ export function createBrickTexture(maxAnisotropy: number, repeatX = 6, repeatY =
  */
 export function createConcreteTexture(maxAnisotropy: number, repeatX = 8, repeatY = 8): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
+  c.width = 512;
+  c.height = 512;
   const ctx = c.getContext('2d')!;
+  ctx.scale(2, 2);
   ctx.fillStyle = '#c8c3b8';
   ctx.fillRect(0, 0, 256, 256);
 
@@ -663,6 +666,7 @@ export function createConcreteTexture(maxAnisotropy: number, repeatX = 8, repeat
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.anisotropy = maxAnisotropy;
+  repaint({ concrete: tex });
   return tex;
 }
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { loadScan, SCANS } from './scans';
 import { CAMERA_PRESETS } from '../data/parkData';
 import type {
   AimZone,
@@ -124,6 +126,7 @@ export class VictoryFieldEngine {
   private hemiLight!: THREE.HemisphereLight;
   private rimLight!: THREE.DirectionalLight;
   private skyMat!: THREE.ShaderMaterial;
+  private photoClouds = false;
   private starMat!: THREE.PointsMaterial;
   private clouds: THREE.Group[] = [];
   private rainLines!: THREE.LineSegments;
@@ -603,6 +606,20 @@ export class VictoryFieldEngine {
     } catch {
       // Ignore if context is lost during env map bake
     }
+    // Then reflections from a real stadium: open sky above, grass below
+    new HDRLoader().load(`${SCANS}stadium.hdr`, (hdr) => {
+      try {
+        hdr.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const real = pmrem.fromEquirectangular(hdr).texture;
+        pmrem.dispose();
+        this.scene.environment?.dispose();
+        this.scene.environment = real;
+      } catch {
+        // Keep the studio reflections
+      }
+      hdr.dispose();
+    }, undefined, () => undefined);
   }
 
   private buildSkyAndLights() {
@@ -617,6 +634,9 @@ export class VictoryFieldEngine {
         sunDir: { value: new THREE.Vector3(-0.6, 0.2, -0.7).normalize() },
         sunGlowColor: { value: new THREE.Color(0xffb46e) },
         sunGlowStrength: { value: 0.8 },
+        cloudMap: { value: null },
+        cloudAmount: { value: 0 },
+        time: { value: 0 },
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -632,6 +652,9 @@ export class VictoryFieldEngine {
         uniform vec3 sunDir;
         uniform vec3 sunGlowColor;
         uniform float sunGlowStrength;
+        uniform sampler2D cloudMap;
+        uniform float cloudAmount;
+        uniform float time;
         varying vec3 vWorldDir;
         void main() {
           float h = clamp(vWorldDir.y, 0.0, 1.0);
@@ -640,11 +663,30 @@ export class VictoryFieldEngine {
           float halo = pow(sunDot, 16.0) * 0.22 * sunGlowStrength;
           float disc = smoothstep(0.997, 0.9994, sunDot) * 0.55 * sunGlowStrength;
           col += sunGlowColor * (halo + disc);
+          vec3 dir = normalize(vWorldDir);
+          if (cloudAmount > 0.0 && dir.y > 0.0) {
+            // Photographed clouds, lit by the sky and sun colors of this hour
+            vec2 uv = vec2(atan(dir.z, dir.x) * 0.15915494 + 0.5 + time * 0.0004, asin(dir.y) * 0.63661977);
+            vec2 cloud = textureLod(cloudMap, uv, 0.0).rg;
+            float day = clamp(dot(horizonColor, vec3(0.6)), 0.0, 1.0);
+            vec3 lit = mix(horizonColor * 1.25, mix(vec3(1.0), sunGlowColor, 0.35), day * 0.8);
+            vec3 shade = mix(topColor, horizonColor, 0.6);
+            col = mix(col, mix(shade, lit, cloud.g) + sunGlowColor * halo * 0.6, cloud.r * smoothstep(0.0, 0.05, dir.y) * cloudAmount);
+          }
           gl_FragColor = vec4(col, 1.0);
         }
       `,
     });
     this.scene.add(new THREE.Mesh(skyGeo, this.skyMat));
+    void loadScan('clouds').then((t) => {
+      if (!t) return;
+      t.generateMipmaps = false;
+      t.minFilter = THREE.LinearFilter;
+      this.skyMat.uniforms.cloudMap.value = t;
+      this.photoClouds = true;
+      this.clouds.forEach((cg) => (cg.visible = false)); // the drawn puffs step aside
+      this.applyEnvironmentState();
+    });
 
     // Starfield visible after sunset
     const starCount = 650;
@@ -2373,6 +2415,8 @@ export class VictoryFieldEngine {
     this.skyMat.uniforms.horizonColor.value.copy(hor);
     this.skyMat.uniforms.sunDir.value.copy(this.sunLight.position).normalize();
     this.skyMat.uniforms.sunGlowStrength.value = glowStrength;
+    const grey = this.weather === 'storm' || this.weather === 'rain' || this.weather === 'overcast' || isFog;
+    this.skyMat.uniforms.cloudAmount.value = this.photoClouds ? (grey ? 0.25 : 0.9) : 0;
     this.skyMat.uniforms.sunGlowColor.value.copy(sunElev > 0.25 ? _sunColorDay : _sunColorSunset);
 
     // Match fog to horizon seamlessly
@@ -2394,7 +2438,7 @@ export class VictoryFieldEngine {
     // Stars & cloud visibility
     this.starMat.opacity = isOvercast ? 0 : Math.max(0, lightNightMix - 0.35) * 1.1;
     this.clouds.forEach((cg) => {
-      cg.visible = true;
+      cg.visible = !this.photoClouds;
       cg.children.forEach((m) => {
         const mat = (m as THREE.Mesh).material as THREE.MeshStandardMaterial;
         if (this.weather === 'storm') {
@@ -2998,6 +3042,7 @@ export class VictoryFieldEngine {
     });
 
     // Drift sky clouds
+    this.skyMat.uniforms.time.value = this.elapsed;
     const cloudDrift = this.weather === 'storm' ? 28 : 11;
     this.clouds.forEach((cg) => {
       cg.position.x += cloudDrift * dt;
