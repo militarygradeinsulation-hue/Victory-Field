@@ -163,17 +163,19 @@ function makeBaseballPlayer(
 }
 
 /**
- * Builds Rowdie the Bear — Victory Field's beloved Indianapolis Indians mascot!
+ * Builds Hoot, the game's original owl mascot (feather tufts, face disk, beak, navy jersey).
  */
 function makeRowdieMascot(): RowdieRig {
   const g = new THREE.Group();
-  g.name = 'Rowdie_Mascot';
+  g.name = 'Hoot_Mascot';
   // Starts grounded squarely on the home 3rd-base dugout roof!
   g.position.set(-78.97, 9.6, -31.03);
 
-  const furMat = new THREE.MeshStandardMaterial({ color: 0x7a4826, roughness: 0.96 });
-  const snoutMat = new THREE.MeshStandardMaterial({ color: 0xd9b086, roughness: 0.9 });
-  const redJerseyMat = new THREE.MeshStandardMaterial({ color: 0xb51e2e, roughness: 0.65 });
+  const furMat = new THREE.MeshStandardMaterial({ color: 0x8a6a4a, roughness: 0.96 });
+  const snoutMat = new THREE.MeshStandardMaterial({ color: 0xe8d7b8, roughness: 0.9 });
+  const beakMat = new THREE.MeshStandardMaterial({ color: 0xf2b33d, roughness: 0.5 });
+  const irisMat = new THREE.MeshStandardMaterial({ color: 0xf5c542, roughness: 0.35 });
+  const redJerseyMat = new THREE.MeshStandardMaterial({ color: 0x1d3a6b, roughness: 0.65 });
   const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
   const navyMat = new THREE.MeshStandardMaterial({ color: 0x142238, roughness: 0.55 });
   const noseMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.3 });
@@ -192,7 +194,7 @@ function makeRowdieMascot(): RowdieRig {
     g.add(sole);
   });
 
-  // Big round fuzzy belly wearing Indians #00 Red Jersey!
+  // Big round fuzzy belly wearing Indy #00 Red Jersey!
   const body = new THREE.Mesh(new THREE.SphereGeometry(1.85, 16, 14), redJerseyMat);
   body.scale.set(1.0, 1.25, 0.94);
   body.position.y = 4.2;
@@ -205,43 +207,47 @@ function makeRowdieMascot(): RowdieRig {
   stripe.rotation.x = Math.PI / 2;
   g.add(stripe);
 
-  // Big cheerful mascot bear head
+  // Big round owl head
   const head = new THREE.Group();
   head.position.set(0, 7.1, 0);
   const cranium = new THREE.Mesh(new THREE.SphereGeometry(1.48, 16, 14), furMat);
   cranium.castShadow = true;
   head.add(cranium);
 
-  // Cute round bear ears
-  [-1.12, 1.12].forEach((ex) => {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.52, 10, 10), furMat);
-    ear.position.set(ex, 1.15, -0.1);
-    head.add(ear);
-    const inner = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 8), snoutMat);
-    inner.position.set(ex, 1.15, 0.28);
-    head.add(inner);
+  // Feather ear tufts
+  [-0.9, 0.9].forEach((ex) => {
+    const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.34, 1.1, 6), furMat);
+    tuft.position.set(ex, 1.35, 0.1);
+    tuft.rotation.z = ex < 0 ? 0.45 : -0.45;
+    head.add(tuft);
   });
 
-  // Friendly snout & nose
-  const snout = new THREE.Mesh(new THREE.SphereGeometry(0.74, 12, 10), snoutMat);
-  snout.scale.set(1.15, 0.78, 0.95);
-  snout.position.set(0, -0.25, 1.15);
-  head.add(snout);
-  const nose = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 10), noseMat);
-  nose.position.set(0, 0.08, 1.82);
-  head.add(nose);
+  // Pale face disk with a short gold beak
+  const disk = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12), snoutMat);
+  disk.scale.set(1.25, 1.0, 0.45);
+  disk.position.set(0, 0.05, 0.98);
+  head.add(disk);
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.6, 6), beakMat);
+  beak.position.set(0, -0.2, 1.55);
+  beak.rotation.x = Math.PI * 0.62;
+  head.add(beak);
 
-  // Expressive eyes
-  [-0.48, 0.48].forEach((ex) => {
-    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.25, 8, 8), whiteMat);
-    eyeW.position.set(ex, 0.35, 1.28);
+  // Big round owl eyes with gold rings
+  [-0.52, 0.52].forEach((ex) => {
+    const ring = new THREE.Mesh(new THREE.SphereGeometry(0.42, 12, 10), irisMat);
+    ring.scale.set(1, 1, 0.4);
+    ring.position.set(ex, 0.35, 1.32);
+    head.add(ring);
+    const eyeW = new THREE.Mesh(new THREE.SphereGeometry(0.3, 10, 10), whiteMat);
+    eyeW.scale.set(1, 1, 0.5);
+    eyeW.position.set(ex, 0.35, 1.42);
     head.add(eyeW);
-    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 8), noseMat);
-    pupil.position.set(ex, 0.35, 1.48);
+    const pupil = new THREE.Mesh(new THREE.SphereGeometry(0.15, 8, 8), noseMat);
+    pupil.position.set(ex, 0.35, 1.56);
     head.add(pupil);
   });
 
-  // Rowdie's signature tilted baseball cap!
+  // Hoot's signature tilted baseball cap!
   const cap = new THREE.Mesh(
     new THREE.SphereGeometry(1.38, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.52),
     navyMat,
@@ -276,7 +282,7 @@ function makeRowdieMascot(): RowdieRig {
   const leftArm = makeMascotArm(-1);
   const rightArm = makeMascotArm(1);
 
-  // Rowdie's T-Shirt Cannon held in right arm!
+  // Hoot's T-Shirt Cannon held in right arm!
   const cannon = new THREE.Mesh(
     new THREE.CylinderGeometry(0.42, 0.34, 2.2, 10),
     new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.65, roughness: 0.28 }),
@@ -285,7 +291,7 @@ function makeRowdieMascot(): RowdieRig {
   cannon.position.set(0.2, -2.5, 0.85);
   rightArm.add(cannon);
 
-  // Invisible click hitbox so users can easily click Rowdie to celebrate
+  // Invisible click hitbox so users can easily click Hoot to celebrate
   const hitbox = new THREE.Mesh(new THREE.BoxGeometry(5.5, 10, 5.5), new THREE.MeshBasicMaterial({ visible: false }));
   hitbox.position.y = 4.6;
   g.add(hitbox);
@@ -299,7 +305,7 @@ export function buildActors(seatSlots: SeatSlot[]): ActorsBuildResult {
 
   const players: Record<string, PlayerRig> = {};
 
-  // Home team (Indianapolis Indians) defenders + Pitcher + Catcher
+  // Home team (Indy home team) defenders + Pitcher + Catcher
   const roster: [string, 'home' | 'away' | 'ump', [number, number, number], number, { withBat?: boolean; withGlove?: boolean; catcherGear?: boolean }][] = [
     ['pitcher', 'home', [0, 0.86, -60.5], 0, { withGlove: true }],
     ['catcher', 'home', [0, 0.05, 5.5], Math.PI, { withGlove: true, catcherGear: true }],
@@ -314,15 +320,19 @@ export function buildActors(seatSlots: SeatSlot[]): ActorsBuildResult {
     // Away batter & on-deck / baserunner
     ['batter', 'away', [-3.6, 0.05, -0.4], Math.PI * 0.48, { withBat: true }],
     ['runner1', 'away', [64.5, 0.05, -62.5], -Math.PI * 0.65, {}],
+    // extra runners for games you play (second and third base); hidden until a runner is on
+    ['runner2', 'away', [0, 0.05, -127.28], Math.PI, {}],
+    ['runner3', 'away', [-63.64, 0.05, -63.64], Math.PI * 0.75, {}],
   ];
 
   roster.forEach(([role, team, [x, y, z], rotY, opts]) => {
     const rig = makeBaseballPlayer(role, team, new THREE.Vector3(x, y, z), rotY, opts);
+    if (role === 'runner2' || role === 'runner3') rig.group.visible = false;
     players[role] = rig;
     group.add(rig.group);
   });
 
-  // Rowdie the Mascot!
+  // Hoot the Mascot!
   const rowdie = makeRowdieMascot();
   group.add(rowdie.group);
 

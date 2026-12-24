@@ -10,8 +10,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 const SKIN_TONES = [0xf2d1b3, 0xe8bc98, 0xd9a077, 0xc68b60, 0xa86b43, 0x8a5226, 0x6b3e1e, 0x4b2a15];
 const HAIR_TONES = [0x1a130e, 0x2f2015, 0x4c3422, 0x7b5332, 0xb28b4f, 0xd8be87, 0x8e8e92, 0x8d2e17];
 const TOP_PALETTE = [
-  0xb51e2e, // Indians crimson
-  0x142238, // Indians navy
+  0xb51e2e, // Indy crimson
+  0x142238, // Indy navy
   0xf2f0ea, // Cream jersey
   0x164030, // Victory green
   0xd4a34b, // Heritage gold

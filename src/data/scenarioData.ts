@@ -17,7 +17,7 @@ export const OPENING_MANDATES: OpeningMandate[] = [
   {
     id: 'mandate-pack',
     label: 'Pack the Lawn ($12 Opener)',
-    sublabel: '+$0 cost Â| $12 tickets Â| +18 Buzz & +1,400 fans for 3 games',
+    sublabel: '+$0 cost · $12 tickets · +18 Buzz & +1,400 fans for 3 games',
     cashDelta: 0,
     buzzDelta: 18,
     repDelta: 6,
@@ -32,12 +32,12 @@ export const OPENING_MANDATES: OpeningMandate[] = [
       priceToleranceBonus: -2,
     },
     effect: 'wave',
-    newsLine: 'Opening Mandate: Slashed lawn tickets to $12 â€" neighborhood crowds pouring into Victory Field!',
+    newsLine: 'Opening Mandate: Slashed lawn tickets to $12 — neighborhood crowds pouring into Victory Field!',
   },
   {
     id: 'mandate-promo',
-    label: 'Fireworks & Rowdie Blitz',
-    sublabel: '-$18K Â| +24 Buzz Â| +1,800 fans for 2 games + tonightâ€™s sky show',
+    label: 'Fireworks & Hoot Blitz',
+    sublabel: '-$18K · +24 Buzz · +1,800 fans for 2 games + tonight’s sky show',
     cashDelta: -18000,
     buzzDelta: 24,
     repDelta: 8,
@@ -57,7 +57,7 @@ export const OPENING_MANDATES: OpeningMandate[] = [
   {
     id: 'mandate-vip',
     label: 'Corporate Suite Showcase',
-    sublabel: '+$28K sponsor retainers Â| +10 Rep Â| +$3 price ceiling',
+    sublabel: '+$28K sponsor retainers · +10 Rep · +$3 price ceiling',
     cashDelta: 28000,
     buzzDelta: 8,
     repDelta: 10,
@@ -79,7 +79,7 @@ export const OPENING_MANDATES: OpeningMandate[] = [
 export const STORY_SCENARIOS: StoryScenario[] = [
   {
     id: 'scn-food-fest',
-    title: 'Sun King Craft Brew & Taco Night',
+    title: 'Craft Brew & Taco Night',
     chapterTag: 'Concourse Festival',
     minDay: 2,
     rootNodeId: 'pitch',
@@ -109,7 +109,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0.02,
               priceToleranceBonus: 1,
             },
-            outcomeLine: 'Sun King Landing packed out — craft pours and street tacos kept the concourse humming!',
+            outcomeLine: 'The Landing packed out — craft pours and street tacos kept the concourse humming!',
           },
           {
             id: 'vendor-rev-share',
@@ -143,7 +143,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
       pitch: {
         id: 'pitch',
         speaker: 'Coach Hank Alvarez',
-        role: 'Indianapolis Indians Manager',
+        role: 'Club Field Manager',
         accentColor: '#34d399',
         text: '“Twelve Indiana youth teams are in town for the state tournament. If we invite them to march the warning track before the game, their whole families will pack the stands!”',
         choices: [
@@ -165,7 +165,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0.03,
               priceToleranceBonus: 0,
             },
-            outcomeLine: 'Parents filled every section snapping photos while Rowdie led the pregame parade!',
+            outcomeLine: 'Parents filled every section snapping photos while Hoot led the pregame parade!',
           },
           {
             id: 'group-ticket-deal',
@@ -200,12 +200,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Conrad Vance',
         role: 'Visit Indy Tourism Director',
         accentColor: '#38bdf8',
-        text: 'â€œ18,000 convention guests are checking into the JW Marriott and hotels across West Street tonight. Want to pitch them a Victory Field homestand package before they head elsewhere?â€',
+        text: '“18,000 convention guests are checking into the JW Marriott and hotels across West Street tonight. Want to pitch them a Victory Field homestand package before they head elsewhere?”',
         choices: [
           {
             id: 'shuttle-bundle',
             label: 'Launch $14K Hotel Walk-Over Bundle',
-            hint: '-$14K Â| +1,500 fans/game (3d) Â| +6 Rep',
+            hint: '-$14K · +1,500 fans/game (3d) · +6 Rep',
             minCash: 14000,
             cashDelta: -14000,
             buzzDelta: 10,
@@ -220,7 +220,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 1,
             },
-            outcomeLine: 'Convention badges turned West Street into a sea of Indians navy.',
+            outcomeLine: 'Convention badges turned West Street into a sea of Indy navy.',
           },
           {
             id: 'counter-hotels',
@@ -232,7 +232,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'skip-locals',
             label: 'Keep Tickets for Indy Locals ($0)',
-            hint: '+8 Buzz Â| Friendly $2 price cushion',
+            hint: '+8 Buzz · Friendly $2 price cushion',
             buzzDelta: 8,
             repDelta: 4,
             modifier: {
@@ -253,12 +253,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Conrad Vance',
         role: 'Visit Indy Tourism Director',
         accentColor: '#38bdf8',
-        text: 'â€œTough negotiator! The Westin and JW Marriott GMs will drop $16K upfront if you put their welcome banner on the outfield ribbon and offer postgame suite passes.â€',
+        text: '“Tough negotiator! The Westin and JW Marriott GMs will drop $16K upfront if you put their welcome banner on the outfield ribbon and offer postgame suite passes.”',
         choices: [
           {
             id: 'accept-hotel-deal',
             label: 'Shake Hands on $16K Hotel Partnership',
-            hint: '+$16K cash Â| +850 fans/game (3d) Â| +5 Rep',
+            hint: '+$16K cash · +850 fans/game (3d) · +5 Rep',
             cashDelta: 16000,
             buzzDelta: 6,
             repDelta: 5,
@@ -272,12 +272,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 2,
             },
-            outcomeLine: 'Signed the Downtown Hotel Co-Op â€" cash upfront and steady visitors!',
+            outcomeLine: 'Signed the Downtown Hotel Co-Op — cash upfront and steady visitors!',
           },
           {
             id: 'ask-more-rep',
             label: 'Trade Cash Fee for VIP Group Bookings',
-            hint: '+1,350 group seats/game (4d) Â| +9 Rep',
+            hint: '+1,350 group seats/game (4d) · +9 Rep',
             repDelta: 9,
             buzzDelta: 11,
             modifier: {
@@ -305,14 +305,14 @@ export const STORY_SCENARIOS: StoryScenario[] = [
       coach: {
         id: 'coach',
         speaker: 'Coach Hank Alvarez',
-        role: 'Indianapolis Indians Manager',
+        role: 'Indy home team Manager',
         accentColor: '#34d399',
-        text: 'â€œBoss, our #1 power prospect just stepped off the charter. Bat speed is electric. Do we build tonightâ€™s show around his debutâ€"or ease the kid in?â€',
+        text: '“Boss, our #1 power prospect just stepped off the charter. Bat speed is electric. Do we build tonight’s show around his debut—or ease the kid in?”',
         choices: [
           {
             id: 'hype-debut',
             label: 'Market "Slugger Debut Night" (-$10K)',
-            hint: '-$10K Â| +16 Buzz Â| +9% win odds & +1,200 fans (3d)',
+            hint: '-$10K · +16 Buzz · +9% win odds & +1,200 fans (3d)',
             minCash: 10000,
             cashDelta: -10000,
             buzzDelta: 16,
@@ -326,12 +326,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0.09,
               priceToleranceBonus: 1,
             },
-            outcomeLine: 'Standing ovation every at-bat â€" the lineup suddenly scares Toledo!',
+            outcomeLine: 'Standing ovation every at-bat — the lineup suddenly scares Toledo!',
           },
           {
             id: 'bat-yourself',
             label: 'Step Into the Box & Test Him Live!',
-            hint: 'Jump straight to Batting mode Â| +10 Buzz boost',
+            hint: 'Jump straight to Batting mode · +10 Buzz boost',
             buzzDelta: 10,
             repDelta: 4,
             effect: 'bat',
@@ -349,7 +349,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'quiet-callup',
             label: 'Keep Expectations Quiet ($0)',
-            hint: '+5% win odds (4d) Â| Zero cash spent',
+            hint: '+5% win odds (4d) · Zero cash spent',
             repDelta: 3,
             modifier: {
               label: 'Steady Clubhouse Development',
@@ -368,7 +368,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
   },
   {
     id: 'scn-viral-rowdie',
-    title: 'Rowdie Goes Viral',
+    title: 'Hoot Goes Viral',
     chapterTag: 'Marketing Breakthrough',
     minDay: 4,
     rootNodeId: 'elena',
@@ -378,19 +378,19 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Elena Brooks',
         role: 'VP of Marketing',
         accentColor: '#fbbf24',
-        text: 'â€œClip of Rowdie dancing on the third-base dugout roof just cleared 500,000 views! Local influencers want in before tomorrowâ€™s first pitch.â€',
+        text: '“Clip of Hoot dancing on the third-base dugout roof just cleared 500,000 views! Local influencers want in before tomorrow’s first pitch.”',
         choices: [
           {
             id: 'creator-night',
             label: 'Sponsor Creator Night & T-Shirt Blitz (-$16K)',
-            hint: '-$16K Â| +22 Buzz Â| +1,700 fans/game (2d)',
+            hint: '-$16K · +22 Buzz · +1,700 fans/game (2d)',
             minCash: 16000,
             cashDelta: -16000,
             buzzDelta: 22,
             repDelta: 5,
             effect: 'rowdie',
             modifier: {
-              label: 'Viral Rowdie Mania',
+              label: 'Viral Hoot Mania',
               remainingDays: 2,
               attendanceBonus: 1700,
               demandMultBonus: 0.18,
@@ -398,19 +398,19 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 1,
             },
-            outcomeLine: 'Rowdie fired T-shirts into the upper deck as phones lit up the bowl!',
+            outcomeLine: 'Hoot fired T-shirts into the upper deck as phones lit up the bowl!',
           },
           {
             id: 'merch-drop',
-            label: 'Rush-Order Limited Rowdie Tees (-$9K)',
-            hint: '-$9K Â| +$3.00 food & merch/fan for 5 games',
+            label: 'Rush-Order Limited Hoot Tees (-$9K)',
+            hint: '-$9K · +$3.00 food & merch/fan for 5 games',
             minCash: 9000,
             cashDelta: -9000,
             buzzDelta: 10,
             repDelta: 4,
             effect: 'rowdie',
             modifier: {
-              label: 'Viral Rowdie Merch Line',
+              label: 'Viral Hoot Merch Line',
               remainingDays: 5,
               attendanceBonus: 550,
               demandMultBonus: 0.06,
@@ -423,7 +423,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'organic-ride',
             label: 'Just Repost & Ride It Free ($0)',
-            hint: '+10 Buzz Â| +$6K instant merch bump',
+            hint: '+10 Buzz · +$6K instant merch bump',
             cashDelta: 6000,
             buzzDelta: 10,
             repDelta: 2,
@@ -446,12 +446,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Priya Patel',
         role: 'Concessions & Ops Lead',
         accentColor: '#60a5fa',
-        text: 'â€œRadar shows light rain rolling over downtown around first pitch. Fans might stay home unless we turn the concourse into the best covered party in Indy.â€',
+        text: '“Radar shows light rain rolling over downtown around first pitch. Fans might stay home unless we turn the concourse into the best covered party in Indy.”',
         choices: [
           {
             id: 'concourse-bash',
             label: 'Covered Concourse Taco & Craft Bash (-$11K)',
-            hint: '-$11K Â| Weather shifts to Rain Â| +$3.60/fan Â| Protects crowd',
+            hint: '-$11K · Weather shifts to Rain · +$3.60/fan · Protects crowd',
             minCash: 11000,
             cashDelta: -11000,
             buzzDelta: 9,
@@ -471,7 +471,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'free-poncho',
             label: '$9 Rain-Check Guarantee + Ponchos (-$7K)',
-            hint: '-$7K Â| Drops ticket price to $14 Â| +14 Buzz & +1,500 fans',
+            hint: '-$7K · Drops ticket price to $14 · +14 Buzz & +1,500 fans',
             minCash: 7000,
             cashDelta: -7000,
             buzzDelta: 14,
@@ -492,7 +492,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'hold-firm',
             label: 'Hold Pricing & Ride Out the Clouds ($0)',
-            hint: 'Saves cash Â| Shifts weather to Overcast',
+            hint: 'Saves cash · Shifts weather to Overcast',
             weatherOverride: 'overcast',
             buzzDelta: -3,
             repDelta: 1,
@@ -514,12 +514,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Hannah Cho',
         role: 'Crossroads Angels Venture Lead',
         accentColor: '#f472b6',
-        text: 'â€œWe love what youâ€™re building along Maryland Street. My partners want a clear thesis: are we maximizing ticket yield right now, or flooding the seats to win the city?â€',
+        text: '“We love what you’re building along Maryland Street. My partners want a clear thesis: are we maximizing ticket yield right now, or flooding the seats to win the city?”',
         choices: [
           {
             id: 'yield-play',
             label: 'Commit to Premium Pricing Margin',
-            hint: '+$42K partner grant Â| Ticket price -> $25 Â| -7 Buzz',
+            hint: '+$42K partner grant · Ticket price -> $25 · -7 Buzz',
             cashDelta: 42000,
             buzzDelta: -7,
             repDelta: 2,
@@ -533,7 +533,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 4,
             },
-            outcomeLine: 'Crossroads wired $42K immediately â€" now justify higher ticket tiers!',
+            outcomeLine: 'Crossroads wired $42K immediately — now justify higher ticket tiers!',
           },
           {
             id: 'volume-pitch',
@@ -545,7 +545,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'stay-independent',
             label: 'Reject Board Interference ($0)',
-            hint: '+8 Rep Â| +6 Buzz Â| Stay fiercely independent',
+            hint: '+8 Rep · +6 Buzz · Stay fiercely independent',
             buzzDelta: 6,
             repDelta: 8,
             outcomeLine: 'Supporters applauded an owner who refuses to gouge loyal fans.',
@@ -557,12 +557,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Hannah Cho',
         role: 'Crossroads Angels Venture Lead',
         accentColor: '#f472b6',
-        text: 'â€œFair point â€" packed stadiums sell naming rights. Weâ€™ll back your volume campaign with $28K right now if you pair it with aggressive marketing.â€',
+        text: '“Fair point — packed stadiums sell naming rights. We’ll back your volume campaign with $28K right now if you pair it with aggressive marketing.”',
         choices: [
           {
             id: 'accept-growth-check',
             label: 'Accept $28K Growth Fund',
-            hint: '+$28K cash Â| +12% ticket demand (4d) Â| +4 Rep',
+            hint: '+$28K cash · +12% ticket demand (4d) · +4 Rep',
             cashDelta: 28000,
             buzzDelta: 9,
             repDelta: 4,
@@ -580,7 +580,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'demand-double-concert',
             label: 'Co-Sponsor a Free Lawn Concert Instead',
-            hint: '+$10K cash Â| +1,900 fans/game (2d) Â| +16 Buzz',
+            hint: '+$10K cash · +1,900 fans/game (2d) · +16 Buzz',
             cashDelta: 10000,
             buzzDelta: 16,
             repDelta: 7,
@@ -594,7 +594,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 2,
             },
-            outcomeLine: 'The postgame center-field concert turned Victory Field into Indyâ€™s top ticket!',
+            outcomeLine: 'The postgame center-field concert turned Victory Field into Indy’s top ticket!',
           },
         ],
       },
@@ -602,8 +602,8 @@ export const STORY_SCENARIOS: StoryScenario[] = [
   },
   {
     id: 'scn-1902-heritage',
-    title: '1902 Heritage Gala',
-    chapterTag: 'Indyâ€™s Original Home Team',
+    title: 'Heritage Gala',
+    chapterTag: 'Indy’s home team',
     minDay: 7,
     rootNodeId: 'heritage',
     nodes: {
@@ -612,19 +612,19 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Elena Brooks',
         role: 'VP of Marketing',
         accentColor: '#d4a34b',
-        text: 'â€œCity historians want to salute 12 championships and our 1902 founding. How big should we make 1902 Heritage Night?â€',
+        text: '“City historians want to salute more than a century of Indianapolis baseball. How big should we make Heritage Night?”',
         choices: [
           {
             id: 'fireworks-gala',
-            label: 'Full 1902 Gala + Downtown Fireworks (-$20K)',
-            hint: '-$20K Â| +20 Buzz Â| +12 Rep Â| +2,400 fans (2d)',
+            label: 'Full Heritage Gala + Downtown Fireworks (-$20K)',
+            hint: '-$20K · +20 Buzz · +12 Rep · +2,400 fans (2d)',
             minCash: 20000,
             cashDelta: -20000,
             buzzDelta: 20,
             repDelta: 12,
             effect: 'fireworks',
             modifier: {
-              label: '1902 Heritage Fireworks Series',
+              label: 'Heritage Fireworks Series',
               remainingDays: 2,
               attendanceBonus: 2400,
               demandMultBonus: 0.18,
@@ -637,7 +637,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
           {
             id: 'charity-auction',
             label: 'Jersey Auction for Youth Baseball (-$5K)',
-            hint: '-$5K Â| +16 Rep Â| Opens high-tier corporate trust',
+            hint: '-$5K · +16 Rep · Opens high-tier corporate trust',
             minCash: 5000,
             cashDelta: -5000,
             buzzDelta: 10,
@@ -670,12 +670,12 @@ export const STORY_SCENARIOS: StoryScenario[] = [
         speaker: 'Grant Keller',
         role: 'Group & Suite Sales',
         accentColor: '#fbbf24',
-        text: 'â€œMonument Circle firms finally see this park humming! Three banks want last-minute luxury hospitality decks. Do we carve out corporate space or save seats for families?â€',
+        text: '“Monument Circle firms finally see this park humming! Three banks want last-minute luxury hospitality decks. Do we carve out corporate space or save seats for families?”',
         choices: [
           {
             id: 'vip-suites',
             label: 'Convert Hospitality Decks for Banks (-$18K)',
-            hint: '-$18K Â| +$45K corporate deposits Â| +$4 price ceiling',
+            hint: '-$18K · +$45K corporate deposits · +$4 price ceiling',
             minCash: 18000,
             cashDelta: 27000,
             buzzDelta: 8,
@@ -689,7 +689,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
               winOddsBonus: 0,
               priceToleranceBonus: 4,
             },
-            outcomeLine: 'Netted +$27K in suite deposits and raised Victory Fieldâ€™s prestige!',
+            outcomeLine: 'Netted +$27K in suite deposits and raised Victory Field’s prestige!',
           },
           {
             id: 'family-rush',
@@ -724,7 +724,7 @@ export const STORY_SCENARIOS: StoryScenario[] = [
       rivalry: {
         id: 'rivalry',
         speaker: 'Coach Hank Alvarez',
-        role: 'Indianapolis Indians Manager',
+        role: 'Club Field Manager',
         accentColor: '#f97316',
         text: '"Louisville is rolling into town this weekend and their fans travel loud. This is the series that defines our summer. Do we turn it into a citywide event or keep the focus in the clubhouse?"',
         choices: [

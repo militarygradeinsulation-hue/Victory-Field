@@ -36,7 +36,16 @@ interface Rigged {
   speed: number;
   heading: number;
   cooldown: number;
+  /** skeleton bones for procedural layers (waggle, slide, umpire signals) */
+  bones: Record<string, THREE.Bone>;
+  /** one procedural move layered over the clip */
+  overlay: { kind: Overlay; t: number; dur: number } | null;
+  /** bat waggle energy in the stance (0..1), with a random rhythm */
+  waggle: number;
+  waggleNext: number;
 }
+
+type Overlay = 'slide' | 'umpStrike' | 'umpOut' | 'umpSafe';
 
 const TEAM_COLORS: Record<string, Record<string, number>> = {
   home: { Jersey: 0xf4f4ef, Pants: 0xf0efe9, Socks: 0x142238, Belt: 0x142238, Cap: 0x142238, Shoes: 0x0b0b0e, Trim: 0xb51e2e, Helmet: 0x142238, Gear: 0x142238 },
@@ -54,7 +63,7 @@ const HAIRS = [0x0d0a08, 0x2a1b12, 0x4b3221, 0x6e4a2c, 0x1a1a1a, 0xa07a48, 0x3a2
 const ROSTER: Record<string, [string, string]> = {
   pitcher: ['CALLOWAY', '34'], catcher: ['NAKAMURA', '8'], firstBase: ['OKONKWO', '22'], secondBase: ['DELGADO', '4'],
   shortstop: ['BRANNIGAN', '12'], thirdBase: ['FONTAINE', '17'], leftField: ['WASHBURN', '28'], centerField: ['REYES-VALE', '5'],
-  rightField: ['LINDQVIST', '19'], batter: ['MERCER', '27'], runner1: ['HOLLOWAY', '3'], umpire: ['', '54'],
+  rightField: ['LINDQVIST', '19'], batter: ['MERCER', '27'], runner1: ['HOLLOWAY', '3'], runner2: ['ASHBY', '11'], runner3: ['PRUETT', '30'], umpire: ['', '54'],
 };
 const ROLE_GEAR: Record<string, string[]> = {
   helmet: ['Helmet', 'HelmetFlap', 'HelmetBrim'],
@@ -188,7 +197,13 @@ export class RiggedPlayers {
         src, model, mixer, actions, current: null, base: baseClipFor(role), oneShot: false,
         tempo: 0.9 + ((i * 37) % 21) / 100, phase: (i * 1.7) % 6.28, nudge: { z: 0, goal: 0, back: 0 },
         lastPos: src.group.getWorldPosition(new THREE.Vector3()), speed: 0, heading: 0, cooldown: 0,
+        bones: {}, overlay: null, waggle: 0, waggleNext: 1 + Math.random() * 2,
       };
+      model.traverse((o) => {
+        const b = o as THREE.Bone;
+        // glTF names like "upper_arm.R" arrive sanitized as "upper_armR"
+        if (b.isBone) rig.bones[o.name.replace(/\./g, '')] = b;
+      });
       mixer.addEventListener('finished', () => {
         rig.oneShot = false;
         // follow-through settles back into the player's base pose (stance, set, crouch, ready)
@@ -321,10 +336,10 @@ export class RiggedPlayers {
   public clipLog: { t: number; role: string; clip: string }[] = [];
   private clock = 0;
 
-  private fadeTo(rig: Rigged, name: string, dur: number, startAt = 0) {
+  private fadeTo(rig: Rigged, name: string, dur: number, startAt = 0, logAs?: string) {
     const next = rig.actions[name];
     if (!next || next === rig.current) return;
-    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role: rig.role, clip: name });
+    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role: rig.role, clip: logAs ?? name });
     if (this.clipLog.length > 400) this.clipLog.splice(0, 100);
     next.reset();
     next.time = startAt;
@@ -361,10 +376,11 @@ export class RiggedPlayers {
   public checkSwing(role = 'batter') {
     const rig = this.rigs.find((r) => r.role === role);
     if (!rig || !rig.actions.swing) return;
-    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role, clip: 'check' });
     const a = rig.actions.swing;
     rig.oneShot = true;
-    this.fadeTo(rig, 'swing', 0.06, 0.02);
+    // logged as a check, not a swing: the bat starts and stops (tests count real swings only)
+    if (a === rig.current) this.clipLog.push({ t: Number(this.clock.toFixed(2)), role, clip: 'check' });
+    this.fadeTo(rig, 'swing', 0.06, 0.02, 'check');
     a.timeScale = 0.6;
     window.setTimeout(() => {
       a.timeScale = 1;
@@ -379,6 +395,85 @@ export class RiggedPlayers {
     if (!rig) return;
     rig.nudge.goal = dz;
     rig.nudge.back = holdSec;
+  }
+
+  /** Feet-first slide into a base (runner or batter-runner). */
+  public slide(role: string) {
+    const rig = this.rigs.find((r) => r.role === role);
+    if (!rig) return;
+    rig.overlay = { kind: 'slide', t: 0, dur: 0.95 };
+    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role, clip: 'slide' });
+  }
+
+  /** Umpire signals: strike (fist punch), out (hammer), safe (arms sweep wide). */
+  public umpireCall(kind: 'strike' | 'out' | 'safe') {
+    const rig = this.rigs.find((r) => r.role === 'umpire');
+    if (!rig) return;
+    rig.overlay = { kind: kind === 'strike' ? 'umpStrike' : kind === 'out' ? 'umpOut' : 'umpSafe', t: 0, dur: kind === 'safe' ? 1.2 : 1.0 };
+    this.clipLog.push({ t: Number(this.clock.toFixed(2)), role: 'umpire', clip: `call-${kind}` });
+  }
+
+  /** Procedural layers on top of the clip pose: bat waggle, slides, umpire signals. */
+  private applyOverlays(rig: Rigged, dt: number) {
+    const B = rig.bones;
+    // bat waggle: only in the batting stance, in short bursts with a little rhythm
+    const inStance = rig.role === 'batter' && !rig.oneShot && rig.speed <= 3 && rig.current === rig.actions.stance;
+    if (inStance) {
+      rig.waggleNext -= dt;
+      if (rig.waggleNext <= 0) {
+        rig.waggle = 1;
+        rig.waggleNext = 1.6 + Math.random() * 2.4;
+      }
+    }
+    rig.waggle = Math.max(0, rig.waggle - dt * 0.9);
+    if (inStance && rig.waggle > 0) {
+      const w = Math.sin(this.clock * 7.5 * rig.tempo) * rig.waggle;
+      if (B.forearmR) B.forearmR.rotation.x += w * 0.22;
+      if (B.forearmL) B.forearmL.rotation.x += w * 0.18;
+      if (B.handR) B.handR.rotation.z += w * 0.3;
+      if (B.chest) B.chest.rotation.y += w * 0.05;
+    }
+    const o = rig.overlay;
+    if (!o) {
+      rig.model.rotation.x = THREE.MathUtils.damp(rig.model.rotation.x, 0, 10, dt);
+      rig.model.position.y = THREE.MathUtils.damp(rig.model.position.y, 0, 10, dt);
+      return;
+    }
+    o.t += dt;
+    const k = Math.min(1, o.t / o.dur);
+    // ease in fast, hold, ease out
+    const env = k < 0.18 ? k / 0.18 : k > 0.75 ? Math.max(0, (1 - k) / 0.25) : 1;
+    if (o.kind === 'slide') {
+      rig.model.rotation.x = -1.05 * env;
+      rig.model.position.y = -1.7 * env;
+      if (B.thighR) B.thighR.rotation.x -= 1.3 * env;
+      if (B.shinR) B.shinR.rotation.x += 0.2 * env;
+      if (B.thighL) B.thighL.rotation.x -= 0.6 * env;
+      if (B.shinL) B.shinL.rotation.x += 1.2 * env;
+      if (B.upper_armR) B.upper_armR.rotation.x -= 1.6 * env;
+      if (B.upper_armL) B.upper_armL.rotation.x -= 1.6 * env;
+    } else if (o.kind === 'umpStrike') {
+      // right fist punches up and out to the side
+      if (B.upper_armR) {
+        B.upper_armR.rotation.z -= 1.7 * env;
+        B.upper_armR.rotation.x -= 0.5 * env;
+      }
+      if (B.forearmR) B.forearmR.rotation.x -= 1.4 * env;
+      if (B.chest) B.chest.rotation.y -= 0.25 * env;
+    } else if (o.kind === 'umpOut') {
+      // hammer: arm up, then a short downward strike
+      const hit = k > 0.35 && k < 0.6 ? Math.sin(((k - 0.35) / 0.25) * Math.PI) * 0.5 : 0;
+      if (B.upper_armR) B.upper_armR.rotation.z -= (2.0 - hit) * env;
+      if (B.forearmR) B.forearmR.rotation.x -= 1.6 * env;
+    } else {
+      // safe: both arms sweep out flat, palms down
+      const sweep = Math.sin(Math.min(1, k * 2.2) * Math.PI * 0.5);
+      if (B.upper_armR) B.upper_armR.rotation.z -= 1.45 * env * sweep;
+      if (B.upper_armL) B.upper_armL.rotation.z += 1.45 * env * sweep;
+      if (B.forearmR) B.forearmR.rotation.x -= 0.15 * env;
+      if (B.forearmL) B.forearmL.rotation.x -= 0.15 * env;
+    }
+    if (k >= 1) rig.overlay = null;
   }
 
   public setBase(role: string, clip: Clip) {
@@ -433,6 +528,7 @@ export class RiggedPlayers {
       }
       rig.model.rotation.y = rig.heading;
       rig.mixer.update(dt);
+      this.applyOverlays(rig, dt);
     }
   }
 

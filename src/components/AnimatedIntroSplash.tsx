@@ -541,7 +541,7 @@ export function AnimatedIntroSplash({
           501 W. Maryland St. · Downtown Indy
         </span>
         <span className="hidden sm:inline font-mono text-amber-200/75">
-          Est. 1902
+          Est. 1996
         </span>
       </div>
 
@@ -557,7 +557,7 @@ export function AnimatedIntroSplash({
             <IndyOriginalCrest className="h-10 w-10 sm:h-12 sm:w-12 shrink-0 drop-shadow-[0_4px_12px_rgba(0,0,0,0.65)]" />
             <div className="leading-tight">
               <div className="text-[11px] font-bold tracking-[0.22em] text-[#d4a34b] uppercase">
-                Indianapolis Indians
+                Victory Field · Indianapolis
               </div>
               <div className="text-xs font-medium text-white/75">
                 Ballpark Ops &amp; Franchise Edition

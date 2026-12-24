@@ -247,7 +247,7 @@ export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
 
   // LED Ribbon Fascia Board separating Lower Bowl & Suite/Upper Level
   const ribbonTex = createSignTexture(
-    "INDY'S ORIGINAL HOME TEAM  ★  EST. 1902  ★  12 CHAMPIONSHIPS  ★  VICTORY FIELD  ★  ",
+    "DOWNTOWN INDY  ★  EST. 1996  ★  VICTORY FIELD  ★  PLAY BALL  ★  ",
     undefined,
     '#14284b',
     '#f3efe6',
@@ -399,7 +399,7 @@ export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
   // Main Home Plate Rotunda Entry Sign (facing exterior Maryland St)
   const mainSignTex = createSignTexture(
     'VICTORY FIELD',
-    "INDY'S ORIGINAL HOME TEAM • EST. 1902",
+    "VICTORY FIELD • EST. 1996",
     '#14284b',
     '#f3efe6',
     '#d4a34b',
@@ -584,7 +584,7 @@ export function buildStadiumBowl(maxAnisotropy: number): StadiumBuildResult {
   sbGroup.add(screen);
 
   // Crown header sign & flanking PA speaker clusters (Wrought Iron Blue & Gold)
-  const sbCrownTex = createSignTexture("INDY'S ORIGINAL • 1902", undefined, '#14284b', '#d4a34b', '#6ba4d9', 512, 96);
+  const sbCrownTex = createSignTexture("VICTORY FIELD • 1996", undefined, '#14284b', '#d4a34b', '#6ba4d9', 512, 96);
   const sbCrown = new THREE.Mesh(
     new THREE.BoxGeometry(78, 12, 6),
     new THREE.MeshStandardMaterial({ map: sbCrownTex, emissive: 0x1a2c4a, emissiveIntensity: 0.35 }),

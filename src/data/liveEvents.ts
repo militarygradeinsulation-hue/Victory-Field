@@ -89,10 +89,10 @@ export function getSeasonForDay(day: number): GameSeason {
 
 export function getMonthLabelForDay(day: number): string {
   const season = getSeasonForDay(day);
-  if (season === 'Spring') return 'April Â| Spring';
-  if (season === 'Summer') return 'July Â| Summer';
-  if (season === 'Fall') return 'Sept Â| Fall';
-  return 'Nov Â| Late Season';
+  if (season === 'Spring') return 'April · Spring';
+  if (season === 'Summer') return 'July · Summer';
+  if (season === 'Fall') return 'Sept · Fall';
+  return 'Nov · Late Season';
 }
 
 /**
@@ -245,7 +245,7 @@ export function computeDailyBusinessPulse(
           lossPerMin: loss,
           detail:
             st.inventoryPct <= 35
-              ? `Low stock (${Math.round(st.inventoryPct)}%) Â| ${st.queueMin.toFixed(1)}m line`
+              ? `Low stock (${Math.round(st.inventoryPct)}%) · ${st.queueMin.toFixed(1)}m line`
               : `${st.queueMin.toFixed(1)}m queue  -  fans walking away`,
           severity: st.inventoryPct <= 20 || st.queueMin >= 9.0 ? 'crit' : 'warn',
         });
@@ -261,7 +261,7 @@ export function computeDailyBusinessPulse(
       label: wMeta.label,
       category: 'Weather',
       lossPerMin: loss,
-      detail: `Vis ${wMeta.visibility} Â| grip ${Math.round(wMeta.roadFriction * 100)}%`,
+      detail: `Vis ${wMeta.visibility} · grip ${Math.round(wMeta.roadFriction * 100)}%`,
       severity: wMeta.attendanceMod <= 0.74 ? 'crit' : 'warn',
     });
   }
@@ -273,7 +273,7 @@ export function computeDailyBusinessPulse(
       label: 'Flat Crowd Energy',
       category: 'Entertainment',
       lossPerMin: 380,
-      detail: `Rowdie energy ${Math.round(franchise.mascotEnergy ?? 70)}% Â| Buzz ${franchise.buzz}%`,
+      detail: `Hoot energy ${Math.round(franchise.mascotEnergy ?? 70)}% · Buzz ${franchise.buzz}%`,
       severity: 'warn',
     });
   }
@@ -300,7 +300,7 @@ export function computeDailyBusinessPulse(
               ? 'Merch'
               : 'Concessions',
       lossPerMin: extra,
-      detail: `Urgent Â| ${activeCrisis.secondsLeft}s remaining`,
+      detail: `Urgent · ${activeCrisis.secondsLeft}s remaining`,
       severity: 'crit',
     });
   }
@@ -348,7 +348,7 @@ export function getDayPeriodLabel(hour: number): string {
   if (h >= 13 && h < 15.5) return 'Afternoon Matinee';
   if (h >= 15.5 && h < 18.5) return 'Rush Hour Traffic';
   if (h >= 18.5 && h < 20.5) return 'First Pitch & Sunset';
-  if (h >= 20.5 && h < 22.5) return 'Late Innings Â| Lights On';
+  if (h >= 20.5 && h < 22.5) return 'Late Innings · Lights On';
   return 'Post-Game Cleanup';
 }
 
@@ -462,7 +462,7 @@ export function generateRandomBottleneck(
         id,
         kind: 'entertainment',
         title: '7th-Inning Fan Energy Cue',
-        prompt: 'The lower bowl is ready for a spark—Rowdie wants to launch the T-shirt cannon & organ rally!',
+        prompt: 'The lower bowl is ready for a spark—Hoot wants to launch the T-shirt cannon & organ rally!',
         hint: 'Run the live fan cam + organ riff free for +3 Buzz, or fire the full T-shirt blitz for +6 Buzz.',
         quickLabel: 'Organ + Cam ($0)',
         quickCost: 0,
@@ -505,7 +505,7 @@ export function generateRandomBottleneck(
           standId: target.id,
           standName: target.name,
           title: `Hot Item Running Low: ${target.name}`,
-          prompt: 'Home caps, City Connect jerseys, and Rowdie plushies are flying off the outdoor racks.',
+          prompt: 'Home caps, alternate jerseys, and Hoot plushies are flying off the outdoor racks.',
           hint: 'Pull reserve stock from storage before peak 6th-inning shopping hits.',
           quickLabel: 'Cart Restock ($2.1k)',
           quickCost: 2100,
@@ -522,7 +522,7 @@ export function generateRandomBottleneck(
         id,
         kind: 'facilities',
         title: 'Right-Field Gate Scanner Lag',
-        prompt: 'Two ticket scanners at the Sun King gate slowed down right as walk-up fans arrived.',
+        prompt: 'Two ticket scanners at the West Street gate slowed down right as walk-up fans arrived.',
         hint: 'Swap handheld tablets or open an express QR lane so gate lines stay crisp.',
         quickLabel: 'Reset Scanners ($1.2k)',
         quickCost: 1200,

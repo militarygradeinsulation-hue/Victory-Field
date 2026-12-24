@@ -153,7 +153,7 @@ export function createInitialFranchiseState(
         remainingDays: 0,
         buzzBoost: 12,
         demandMult: 0.14,
-        desc: 'Viral stadium views & Rowdie clips targeting Indy families.',
+        desc: 'Viral stadium views & Hoot clips targeting Indy families.',
       },
       {
         id: 'camp-billboard',
@@ -203,13 +203,13 @@ export function createInitialFranchiseState(
       },
       {
         id: 'evt-bobble',
-        name: 'Rowdie Bobblehead',
+        name: 'Hoot Bobblehead',
         cost: 15000,
         buzzBoost: 16,
         attendanceBoost: 2100,
         concessionMult: 0.15,
         repBoost: 3,
-        desc: 'First 5,000 fans get a limited Rowdie figurine.',
+        desc: 'First 5,000 fans get a limited Hoot figurine.',
         effect: 'rowdie',
       },
       {
@@ -220,18 +220,18 @@ export function createInitialFranchiseState(
         attendanceBoost: 1750,
         concessionMult: 0.42,
         repBoost: 1,
-        desc: 'Drink specials pack Sun King Landing & raise spend.',
+        desc: 'Drink specials pack The Landing Taproom & raise spend.',
         effect: 'wave',
       },
       {
         id: 'evt-1902',
-        name: '1902 Throwback Night',
+        name: 'Throwback Night',
         cost: 12000,
         buzzBoost: 15,
         attendanceBoost: 1600,
         concessionMult: 0.18,
         repBoost: 5,
-        desc: 'Blackletter uniforms honoring Indy’s Original Home Team.',
+        desc: 'Blackletter uniforms honoring Indy’s home team.',
         effect: 'wave',
       },
       {
@@ -249,7 +249,7 @@ export function createInitialFranchiseState(
     sponsors: [
       {
         id: 'sp-coffee',
-        name: 'Monument Coffee Roasters',
+        name: 'Circle Roast Coffee',
         tier: 'Local',
         signingBonus: 12000,
         payoutPerGame: 6500,
@@ -260,7 +260,7 @@ export function createInitialFranchiseState(
       },
       {
         id: 'sp-sunking',
-        name: 'Sun King Brewing',
+        name: 'Canal Street Brewing Co.',
         tier: 'Local',
         signingBonus: 25000,
         payoutPerGame: 11000,
@@ -282,7 +282,7 @@ export function createInitialFranchiseState(
       },
       {
         id: 'sp-ifb',
-        name: 'Indiana Farm Bureau',
+        name: 'Heartland Growers Co-op',
         tier: 'Regional',
         signingBonus: 55000,
         payoutPerGame: 22000,
@@ -363,7 +363,7 @@ export function createInitialFranchiseState(
       },
       {
         id: 'up-kids',
-        name: 'Rowdie Kids Play Plaza',
+        name: 'Hoot Kids Play Plaza',
         cost: 84000,
         purchased: false,
         perk: '+8 Rep, +10 base Buzz (family draw)',
@@ -403,7 +403,7 @@ export function createInitialFranchiseState(
     liveStands: [
       { id: 'stand-burger', name: 'Indy Burger Kitchen', kind: 'food', inventoryPct: 86, queueMin: 3.2, staffAssigned: 2, salesToday: 1240, preset: 'concessions' },
       { id: 'stand-dogs', name: 'Hot Corner Dogs', kind: 'food', inventoryPct: 91, queueMin: 2.5, staffAssigned: 2, salesToday: 980, preset: 'concessions' },
-      { id: 'stand-sunking', name: 'Sun King Landing', kind: 'food', inventoryPct: 78, queueMin: 4.1, staffAssigned: 1, salesToday: 1420, preset: 'concessions' },
+      { id: 'stand-sunking', name: 'The Landing Taproom', kind: 'food', inventoryPct: 78, queueMin: 4.1, staffAssigned: 1, salesToday: 1420, preset: 'concessions' },
       { id: 'stand-knothole', name: 'The Knot Hole', kind: 'food', inventoryPct: 88, queueMin: 2.2, staffAssigned: 1, salesToday: 720, preset: 'lawn' },
       { id: 'store-hotcorner', name: 'Hot Corner Gift Shop', kind: 'merch', inventoryPct: 82, queueMin: 3.4, staffAssigned: 1, salesToday: 1650, preset: 'teamstore' },
       { id: 'store-authentic', name: 'Authentic OT Team Store', kind: 'merch', inventoryPct: 79, queueMin: 2.9, staffAssigned: 1, salesToday: 1380, preset: 'teamstore' },
@@ -435,13 +435,16 @@ export function loadFranchiseState(): FranchiseState {
       completedScenarioIds: Array.isArray(parsed.completedScenarioIds) ? parsed.completedScenarioIds : [],
       activeModifiers: Array.isArray(parsed.activeModifiers) ? parsed.activeModifiers : [],
       storyDecisionsCount: parsed.storyDecisionsCount ?? 0,
-      liveStands: Array.isArray(parsed.liveStands) && parsed.liveStands.length >= 6 ? parsed.liveStands : base.liveStands,
       spareShifts: parsed.spareShifts ?? base.spareShifts,
       mascotEnergy: parsed.mascotEnergy ?? base.mascotEnergy,
       opsBudgetPerGame: parsed.opsBudgetPerGame ?? base.opsBudgetPerGame,
       savedViews: Array.isArray(parsed.savedViews) && parsed.savedViews.length > 0 ? parsed.savedViews : base.savedViews,
       companyTier: parsed.companyTier ?? 'minor_league',
       execSkills: { ...base.execSkills!, ...(parsed.execSkills ?? {}) },
+      // older saves carried real brand names; names always come from the current fictional set
+      sponsors: Array.isArray(parsed.sponsors) ? parsed.sponsors.map((sp) => ({ ...sp, name: base.sponsors.find((b) => b.id === sp.id)?.name ?? sp.name })) : base.sponsors,
+      liveStands: (Array.isArray(parsed.liveStands) && parsed.liveStands.length >= 6 ? parsed.liveStands : base.liveStands).map((st) => ({ ...st, name: base.liveStands.find((b) => b.id === st.id)?.name ?? st.name })),
+      events: Array.isArray(parsed.events) ? parsed.events.map((ev) => ({ ...ev, name: base.events.find((b) => b.id === ev.id)?.name ?? ev.name, desc: base.events.find((b) => b.id === ev.id)?.desc ?? ev.desc })) : base.events,
     };
   } catch {
     return createInitialFranchiseState();
@@ -808,7 +811,7 @@ export function tickLiveStands(
           : `${lowStand.name} Stock Critical (${lowStand.inventoryPct}%)`,
       prompt:
         lowStand.kind === 'merch'
-          ? 'Fans are lining up for Indians jerseys & Rowdie caps before they sell out!'
+          ? 'Fans are lining up for Indy jerseys & Hoot caps before they sell out!'
           : 'Hot dogs & cold drinks are nearly gone mid-inning — rush a restock cart now?',
       quickLabel: 'Rush Cart ($2.2K)',
       quickCost: 2200,

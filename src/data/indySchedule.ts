@@ -102,11 +102,11 @@ export const INITIAL_ENTERTAINERS: EntertainerAct[] = [
     buzzBoost: 19,
     concessionLiftPct: 16,
     schoolNightFriendly: false,
-    pitch: '300 synchronized drones above downtown skyline â€" viral press coverage guaranteed.',
+    pitch: '300 synchronized drones above downtown skyline — viral press coverage guaranteed.',
   },
   {
     id: 'ent-youth',
-    name: 'Rowdie & Indy Youth Dance',
+    name: 'Hoot & Indy Youth Dance',
     genre: 'Family Halftime Crew',
     popularity: 64,
     askingFee: 5200,
@@ -137,11 +137,11 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 1,
     dateLabel: 'Apr 10',
     weekday: 'Fri',
-    opponent: 'Toledo Mud Hens',
+    opponent: 'Toledo Herons',
     homeTheme: 'Opening Weekend',
     schoolDay: false,
     competingEvent: {
-      name: 'Pacers Late-Season Push',
+      name: 'Pro Basketball Late-Season Push',
       venue: 'Gainbridge Fieldhouse',
       severity: 'medium',
       attendanceImpactPct: -8,
@@ -156,7 +156,7 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 3,
     dateLabel: 'Apr 14',
     weekday: 'Tue',
-    opponent: 'Louisville Bats',
+    opponent: 'Louisville Sluggers',
     homeTheme: 'Bark in the Park',
     schoolDay: true,
     needsEntertainer: false,
@@ -166,16 +166,16 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 5,
     dateLabel: 'Apr 18',
     weekday: 'Sat',
-    opponent: 'Columbus Clippers',
+    opponent: 'Columbus Captains',
     homeTheme: 'Spring Family Day',
     schoolDay: false,
     competingEvent: {
-      name: 'Pacers Playoff Game (Projected)',
+      name: 'Pro Basketball Playoff Game (Projected)',
       venue: 'Gainbridge Fieldhouse',
       severity: 'medium',
       attendanceImpactPct: -11,
       trafficSpike: true,
-      dateRef: 'Aprâ€"Jun NBA Postseason window',
+      dateRef: 'Apr—Jun NBA Postseason window',
       suggestion: 'Shift first pitch focus to daytime kids run-the-bases promotions.',
     },
     needsEntertainer: true,
@@ -185,16 +185,16 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 8,
     dateLabel: 'May 12',
     weekday: 'Tue',
-    opponent: 'Iowa Cubs',
+    opponent: 'Iowa Corn Kings',
     homeTheme: 'STEM Education Day',
     schoolDay: true,
     competingEvent: {
-      name: 'Indiana Fever Home Opener Window',
+      name: 'Pro Women’s Basketball Home Opener Window',
       venue: 'Gainbridge Fieldhouse',
       severity: 'medium',
       attendanceImpactPct: -9,
       trafficSpike: true,
-      dateRef: 'Mayâ€"Sep WNBA Season',
+      dateRef: 'May—Sep WNBA Season',
       suggestion: 'Target IPS school field-trip vouchers to offset evening competition.',
     },
     needsEntertainer: false,
@@ -204,7 +204,7 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 11,
     dateLabel: 'May 23',
     weekday: 'Sat',
-    opponent: 'St. Paul Saints',
+    opponent: 'St. Paul Northstars',
     homeTheme: 'Race Weekend Classic',
     schoolDay: false,
     competingEvent: {
@@ -223,7 +223,7 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     day: 14,
     dateLabel: 'Jun 11',
     weekday: 'Thu',
-    opponent: 'Omaha Storm Chasers',
+    opponent: 'Omaha Thunder',
     homeTheme: 'Thirsty Thursday',
     schoolDay: false,
     needsEntertainer: false,
@@ -242,7 +242,7 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
       severity: 'high',
       attendanceImpactPct: -16,
       trafficSpike: true,
-      dateRef: 'Jul 30 â€" Aug 2, 2026',
+      dateRef: 'Jul 30 — Aug 2, 2026',
       suggestion: '70k+ gamers are right across West St! Host a tabletop/cosplay night or move main concert to Aug 4.',
     },
     needsEntertainer: true,
@@ -261,7 +261,7 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
       severity: 'high',
       attendanceImpactPct: -19,
       trafficSpike: true,
-      dateRef: 'Aug 7 â€" Aug 23, 2026 (closed Mondays)',
+      dateRef: 'Aug 7 — Aug 23, 2026 (closed Mondays)',
       suggestion: 'IPS classes are back in session + State Fair pulls families. Best move: Monday doubleheader or discounted family 4-pack!',
     },
     needsEntertainer: true,
@@ -294,13 +294,13 @@ export const SEASON_SCHEDULE_2026: SeasonScheduleItem[] = [
     homeTheme: 'Fan Appreciation Finale',
     schoolDay: true,
     competingEvent: {
-      name: 'Indianapolis Colts Regular Season',
+      name: 'Pro Football Regular Season',
       venue: 'Lucas Oil Stadium',
       severity: 'high',
       attendanceImpactPct: -22,
       trafficSpike: true,
-      dateRef: 'Sepâ€"Jan NFL Sunday Window',
-      suggestion: 'Avoid direct kickoff overlapâ€"move promo to twilight drone show or Saturday evening.',
+      dateRef: 'Sep—Jan NFL Sunday Window',
+      suggestion: 'Avoid direct kickoff overlap—move promo to twilight drone show or Saturday evening.',
     },
     needsEntertainer: true,
     source: '2026 Indy Reference Calendar',
@@ -337,13 +337,13 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
       },
       {
         id: 'c',
-        label: 'Neverâ€"higher prices always produce higher total profit',
+        label: 'Never—higher prices always produce higher total profit',
         correct: false,
         explanation:
-          'Higher prices hurt attendance past fansâ€™ willingness to pay, which cuts food, parking, and buzz.',
+          'Higher prices hurt attendance past fans’ willingness to pay, which cuts food, parking, and buzz.',
       },
     ],
-    sourceNote: 'Local sandbox lesson Â| Sports venue economics basics',
+    sourceNote: 'Local sandbox lesson · Sports venue economics basics',
   },
   {
     id: 'les-bottlenecks',
@@ -380,7 +380,7 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
           'Raising prices during a long shortage frustrates fans and damages long-term reputation.',
       },
     ],
-    sourceNote: 'Local sandbox lesson Â| Theory of Constraints',
+    sourceNote: 'Local sandbox lesson · Theory of Constraints',
   },
   {
     id: 'les-events',
@@ -388,11 +388,11 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
     title: 'Competing Local Events & Counter-Programming',
     topic: 'Market Awareness',
     minutes: 5,
-    objective: 'Use real city calendars (Gen Con, State Fair, Colts, school days) to turn conflicts into wins.',
+    objective: 'Use real city calendars (Gen Con, State Fair, pro football, school days) to turn conflicts into wins.',
     conceptSummary:
       'Fans choose how to spend their limited time and money against every other event downtown. Great operators either partner with massive crowds or shift dates/themes.',
     victoryFieldExample:
-      'During Gen Con (Jul 30 â€" Aug 2, 2026) across West St, 70,000+ visitors walk past Victory Fieldâ€"a themed night captures bonus traffic instead of losing it.',
+      'During Gen Con (Jul 30 — Aug 2, 2026) across West St, 70,000+ visitors walk past Victory Field—a themed night captures bonus traffic instead of losing it.',
     quizQuestion: 'Gen Con brings 70,000+ visitors next door to Victory Field on your homestand weekend. What is the smartest business move?',
     options: [
       {
@@ -407,7 +407,7 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
         label: 'Launch themed counter-programming + rideshare guidance or shift big concert date',
         correct: true,
         explanation:
-          'Smart! Turning nearby foot traffic into your audienceâ€"and easing gate bottlenecksâ€"protects both attendance and satisfaction.',
+          'Smart! Turning nearby foot traffic into your audience—and easing gate bottlenecks—protects both attendance and satisfaction.',
       },
       {
         id: 'c',
@@ -427,9 +427,9 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
     minutes: 4,
     objective: 'Lower cash guarantees using non-cash perks (suites, radio promos, rev share) while protecting ROI.',
     conceptSummary:
-      'Never evaluate an entertainer on fee alone. Compare expected extra ticket + concession revenue minus feeâ€"and trade low-cost perks to win better terms.',
+      'Never evaluate an entertainer on fee alone. Compare expected extra ticket + concession revenue minus fee—and trade low-cost perks to win better terms.',
     victoryFieldExample:
-      'Offering a VIP hospitality suite + local radio cross-promo often shaves 15â€"20% off a bandâ€™s upfront fee while keeping cash free for emergencies.',
+      'Offering a VIP hospitality suite + local radio cross-promo often shaves 15—20% off a band’s upfront fee while keeping cash free for emergencies.',
     quizQuestion: 'An act asks $20k cash. Offering radio cross-promo + a suite lowers cash fee to $16.5k and pulls $32k in extra sales. Why is this strong?',
     options: [
       {
@@ -447,7 +447,7 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
           'Weather and traffic risks still exist, which is why keeping extra cash buffer matters.',
       },
     ],
-    sourceNote: 'Local sandbox lesson Â| Negotiation fundamentals',
+    sourceNote: 'Local sandbox lesson · Negotiation fundamentals',
   },
   {
     id: 'les-board',
@@ -457,7 +457,7 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
     minutes: 4,
     objective: 'Balance growth (attendance/buzz), profitability (margin), and equity dilution for long-term trust.',
     conceptSummary:
-      'Investors track repeatable unit economicsâ€"not one lucky sellout. Communicate clear goals, explain variance honestly, and preserve cash reserves.',
+      'Investors track repeatable unit economics—not one lucky sellout. Communicate clear goals, explain variance honestly, and preserve cash reserves.',
     victoryFieldExample:
       'Accepting too much dilutive capital early weakens owner upside, while steady 60%+ seat fill and sponsor payouts win enthusiastic board backing.',
     quizQuestion: 'Which KPI combination builds the highest investor board confidence?',
@@ -477,7 +477,7 @@ export const INITIAL_ACADEMY_LESSONS: AcademyLesson[] = [
           'Exactly! Balanced growth, profitability, and operational discipline keep investors smiling.',
       },
     ],
-    sourceNote: 'Local sandbox lesson Â| Board KPI frameworks',
+    sourceNote: 'Local sandbox lesson · Board KPI frameworks',
   },
 ];
 
@@ -536,12 +536,12 @@ export function computeBoardConfidence(
 
   const label =
     score >= 82
-      ? 'Thrilled â€" Ready to Expand'
+      ? 'Thrilled — Ready to Expand'
       : score >= 65
-        ? 'Supportive â€" Stay on Pace'
+        ? 'Supportive — Stay on Pace'
         : score >= 48
-          ? 'Cautious â€" Show Margin Gains'
-          : 'Pressuring â€" Fix Bottlenecks Now';
+          ? 'Cautious — Show Margin Gains'
+          : 'Pressuring — Fix Bottlenecks Now';
 
   return {
     score,
