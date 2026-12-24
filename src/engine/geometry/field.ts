@@ -46,9 +46,9 @@ export function buildField(maxAnisotropy: number): FieldBuildResult {
     roughnessMap: fieldTex.roughnessMap,
     bumpMap: fieldTex.bumpMap,
     bumpScale: 0.025,
-    roughness: 0.9,
+    roughness: 0.94,
     metalness: 0.0,
-    envMapIntensity: 0.85,
+    envMapIntensity: 0.22,
   });
   addGroundDetail(fieldMat, maxAnisotropy);
   const fieldMesh = new THREE.Mesh(fieldGeo, fieldMat);

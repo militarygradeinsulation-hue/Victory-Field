@@ -226,8 +226,8 @@ export class PostFX {
     u.uVignette.value = 0.2 + (g.cinematic ? 0.16 : 0) + night * 0.08;
     u.uLetterbox.value = 0; // bars are drawn by the HUD so they match on every graphics level
     if (this.bloom) {
-      this.bloom.strength = 0.26 + night * 0.42 + gold * 0.08;
-      this.bloom.threshold = 0.9 - night * 0.18;
+      this.bloom.strength = 0.12 + night * 0.32 + gold * 0.05; // softer daytime glare (matches the exposure 0.88 balance pass)
+      this.bloom.threshold = 1.25 - night * 0.35;
     }
     if (this.dof) {
       this.dof.enabled = g.cinematic && focusDist !== undefined;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { createBrickBundle, createConcreteTexture, createLimestoneTexture, createRadialGlowTexture } from '../textures';
+import { createBrickBundle, createConcreteTexture, createLimestoneTexture } from '../textures';
 import type { SeatSlot } from './stadium';
 import {
   TRUE_SCALE_BOARD,
@@ -195,21 +195,30 @@ export function buildTrueScalePark(
     lamp: [lamp, 0],
   };
 
-  // Night beams from each lamp bank toward the infield
-  const coneTex = createRadialGlowTexture('rgba(255, 248, 224, 0.34)', 'rgba(255, 248, 224, 0)');
+  // Subtle high-altitude beam flares near each lamp bank (stops well above field sightlines)
+  const coneCanvas = document.createElement('canvas');
+  coneCanvas.width = 16;
+  coneCanvas.height = 128;
+  const coneCtx = coneCanvas.getContext('2d')!;
+  const coneGrad = coneCtx.createLinearGradient(0, 0, 0, 128);
+  coneGrad.addColorStop(0.0, 'rgba(255,255,255,0.65)');
+  coneGrad.addColorStop(0.35, 'rgba(255,255,255,0.22)');
+  coneGrad.addColorStop(1.0, 'rgba(255,255,255,0.0)');
+  coneCtx.fillStyle = coneGrad;
+  coneCtx.fillRect(0, 0, 16, 128);
+  const coneTex = new THREE.CanvasTexture(coneCanvas);
   const lampCones: THREE.Mesh[] = [];
   const aim = new THREE.Vector3(0, 0, -120);
   TRUE_SCALE_LAMPS.forEach(([x, y, z]) => {
-    const len = new THREE.Vector3(x, y, z).distanceTo(aim) * 0.6;
+    const len = 46;
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(70, len, 16, 1, true),
+      new THREE.ConeGeometry(16, len, 16, 1, true),
       new THREE.MeshBasicMaterial({
         color: 0xfff4d6,
         alphaMap: coneTex,
         transparent: true,
         opacity: 0,
         depthWrite: false,
-        blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,
       }),
     );

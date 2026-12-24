@@ -436,7 +436,7 @@ export class VictoryFieldEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.94; // Balanced, soft, glare-free exposure
+    this.renderer.toneMappingExposure = 0.88; // Balanced, soft, glare-free exposure
     this.renderer.setPixelRatio(this.pickPixelRatio(w, h, true));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -445,6 +445,7 @@ export class VictoryFieldEngine {
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0xaecae0, 0.00024);
+    this.scene.environmentIntensity = 0.36;
 
     // Studio procedural environment map for realistic PBR reflections on glass & metal
     this.rebuildEnvironmentMap();
@@ -889,10 +890,10 @@ export class VictoryFieldEngine {
     }
 
     // Balanced 3-point stadium lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xc2dcf7, 0x456b3b, 0.84);
+    this.hemiLight = new THREE.HemisphereLight(0xc2dcf7, 0x456b3b, 0.68);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.2);
+    this.sunLight = new THREE.DirectionalLight(0xfff4e0, 1.62);
     this.sunLight.position.set(-340, 260, 180);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(this.lowPower ? 1024 : 2048, this.lowPower ? 1024 : 2048);
@@ -907,7 +908,7 @@ export class VictoryFieldEngine {
     this.sunLight.shadow.normalBias = 0.04;
     this.scene.add(this.sunLight);
 
-    this.rimLight = new THREE.DirectionalLight(0x9ac6ff, 0.55);
+    this.rimLight = new THREE.DirectionalLight(0x9ac6ff, 0.36);
     this.rimLight.position.set(260, 180, -320);
     this.scene.add(this.rimLight);
   }
@@ -3366,10 +3367,10 @@ export class VictoryFieldEngine {
       });
     });
 
-    // Crisp warm-sun vs cool-sky contrast — stadium floodlights keep grass green at night!
-    const baseSun = sunElev > 0.2 ? 1.88 : sunElev > -0.08 ? 1.35 : 0.88;
+    // Crisp warm-sun vs cool-sky contrast — stadium floodlights keep grass green at night without glare
+    const baseSun = sunElev > 0.2 ? 1.62 : sunElev > -0.08 ? 1.24 : 0.92;
     this.sunLight.intensity =
-      (isOvercast ? baseSun * 0.68 : baseSun) + this.lightningFlash * 1.8;
+      (isOvercast ? baseSun * 0.72 : baseSun) + this.lightningFlash * 1.6;
     this.sunLight.color.copy(
       this.lightningFlash > 0.2
         ? _lightningColor
@@ -3379,18 +3380,19 @@ export class VictoryFieldEngine {
             ? _sunColorSunset
             : _moonColor,
     );
-    this.hemiLight.intensity = THREE.MathUtils.lerp(0.84, 0.66, lightNightMix);
-    this.rimLight.intensity = THREE.MathUtils.lerp(0.38, 0.62, lightNightMix);
+    this.hemiLight.intensity = THREE.MathUtils.lerp(0.68, 0.52, lightNightMix);
+    this.rimLight.intensity = THREE.MathUtils.lerp(0.30, 0.45, lightNightMix);
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.38, 0.22, lightNightMix);
 
-    // Vivid stadium floodlights & subtle atmospheric glow cones at dusk/night!
+    // Clear stadium floodlight racks & restrained high-altitude beam flare (keeps field & players sharp!)
     const towerGlow = THREE.MathUtils.clamp(lightNightMix * 1.0, 0, 1);
     this.stadium.floodlightHeads.forEach((m) => {
-      m.emissiveIntensity = 0.1 + towerGlow * 1.42;
+      m.emissiveIntensity = 0.06 + towerGlow * 0.55;
     });
     this.stadium.floodlightCones.forEach((cone) => {
       const cm = cone.material as THREE.MeshBasicMaterial;
-      cm.opacity = towerGlow * 0.16;
-      cone.visible = towerGlow > 0.15;
+      cm.opacity = towerGlow * 0.04;
+      cone.visible = towerGlow > 0.2;
     });
 
     // Skyline & stadium suite warm windows (soft cozy glow, not neon!)
@@ -3408,11 +3410,11 @@ export class VictoryFieldEngine {
     this.skyline.headlightBeamMat.opacity =
       lightNightMix > 0.35 ? Math.min(0.42, (lightNightMix - 0.35) * 0.65) : 0;
 
-    // Precipitation, umbrellas & matte rain-dampened turf (zero harsh plastic glare!)
+    // Precipitation, umbrellas & matte turf (zero harsh glare!)
     this.rainLines.visible = isRain;
     this.snowPoints.visible = isSnow;
     this.actors.crowd.umbrellas.visible = isRain;
-    this.field.fieldMaterial.roughness = isRain ? 0.82 : 0.9;
+    this.field.fieldMaterial.roughness = isRain ? 0.85 : 0.94;
     this.field.fieldMaterial.color.setHex(isRain ? 0xddebe0 : 0xffffff);
 
     if (!initial) {
